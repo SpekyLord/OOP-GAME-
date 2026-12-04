@@ -1,13 +1,38 @@
-/*
- * Task — ABSTRACT parent of everything the student can do (STUB, no code yet).
- *
- * OOP pillars: ABSTRACTION (abstract class) and POLYMORPHISM (each subclass overrides apply()).
- * Planned:     fields (private): name, hours, needsEnergy.
- *              perform(Player, hourNow)  -> final template method: if needsEnergy and energy == 0,
- *                                           throw TaskBlockedException; otherwise call apply().
- *              protected abstract apply(Player, hourNow) -> subclass-specific effect, returns a message.
- *              cost(hourNow)  -> hours the task takes (SleepTask overrides it).
- *              drainFactor()  -> how fast stats drain during it (sleep drains less).
- *              isSleep()      -> true only for SleepTask.
- * Subclasses:  PhysiologicalTask, SocialTask, SleepTask, CodeTask.
- */
+public abstract class Task {
+
+    private final String name;
+    private final int hours;
+    private final boolean needsEnergy;
+
+    protected Task(String name, int hours, boolean needsEnergy) {
+        this.name = name;
+        this.hours = hours;
+        this.needsEnergy = needsEnergy;
+    }
+
+    public final String getName() {
+        return name;
+    }
+
+    public final String perform(Player player, int hourNow) throws TaskBlockedException {
+        if (needsEnergy && player.get(Stat.ENERGY) == 0) {
+            throw new TaskBlockedException(name + " requires energy. Rest before trying again.");
+        }
+
+        return apply(player, hourNow);
+    }
+
+    protected abstract String apply(Player player, int hourNow);
+
+    public int cost(int hourNow) {
+        return hours;
+    }
+
+    public double drainFactor() {
+        return 1.0;
+    }
+
+    public boolean isSleep() {
+        return false;
+    }
+}
