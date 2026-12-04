@@ -4,7 +4,7 @@ CIT 240 Object-Oriented Programming final output: a Java Swing slice-of-life RPG
 surviving a 5-day sem break. Balance hunger, hydration, energy, motivation and sanity while finishing
 assignments. Three endings: SIGNAL: CONNECTED, ANOTHER DAY, BURNED OUT.
 
-**Status:** structure only. Every file contains comments describing what it will become; no game code yet.
+**Status:** Java source and tests are comment stubs. The team has an [implementation plan](docs/ImplementationPlan.md) and [imported game art](assets/README.md).
 
 ```
 OOP-GAME-/

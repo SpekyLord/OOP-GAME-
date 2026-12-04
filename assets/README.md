@@ -1,15 +1,15 @@
-# Assets (placeholders — art not made yet)
+# Game art
 
-```
-assets/
-├── characters/
-│   ├── male/    neutral.png, tired.png, stressed.png, recovered.png
-│   └── female/  neutral.png, tired.png, stressed.png, recovered.png
-├── backgrounds/ bedroom_day1.png ... bedroom_day5.png
-├── items/       coffee.png, laptop.png, charger.png, notebook.png
-└── ui/          sanity_bar.png, energy_bar.png, hunger_bar.png, hydration_bar.png (+ motivation)
-```
+Art by Jules. The seven PNGs below were imported from the supplied OOP Assets ZIP. Local file names use lowercase and no spaces.
 
-The sprite file names match `Player.mood()` values. Sprites can be drawn in Piskel (piskelapp.com).
-Ending splash arts (good / neutral / bad) can go in `backgrounds/` or a new `endings/` folder.
-Until real art exists, the GUI can draw simple placeholder shapes.
+| ZIP file name | Repo path from this folder | Intended use |
+| --- | --- | --- |
+| `Hape.png` | `characters/happy.png` | Happy expression |
+| `Sad.png` | `characters/sad.png` | Sad expression |
+| `tired.png` | `characters/tired.png` | Tired expression |
+| `stress.png` | `characters/stressed.png` | Stressed expression |
+| `burnout.png` | `characters/burnout.png` | Burnout expression |
+| `Connect.png` | `endings/connected.png` | SIGNAL: CONNECTED |
+| `BurnOut ENDING.png` | `endings/burned-out.png` | BURNED OUT |
+
+The archive contained empty bedroom and kitchen background folders. It supplied no item art, UI art, or splash image for ANOTHER DAY. The Swing prototype can use simple room controls and a text panel for the neutral ending. Scale images to fit while preserving their aspect ratio.
