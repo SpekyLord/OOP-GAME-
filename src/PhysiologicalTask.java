@@ -1,7 +1,12 @@
-/*
- * PhysiologicalTask — extends Task (STUB, no code yet).
- *
- * Purpose:  Eating, drinking, stepping outside. Fixed changes to hunger / hydration / motivation.
- *           Never blocked by low energy.
- * Examples: Order food online (+hunger, +motivation, 2h), Eat leftovers, Drink water, Step outside.
- */
+public class PhysiologicalTask extends Task {
+
+    public PhysiologicalTask() {
+        super("Drink water", 1, false);
+    }
+
+    @Override
+    protected String apply(Player player, int hourNow) {
+        player.change(Stat.HYDRATION, 20);
+        return "You drank water. Hydration +20.";
+    }
+}

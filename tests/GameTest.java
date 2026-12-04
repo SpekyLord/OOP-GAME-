@@ -1,10 +1,36 @@
-/*
- * GameTest — simple assert-based checks, no framework (STUB, no code yet).
- * Run later with: java -ea -cp out GameTest
- *
- * Planned cases (these also feed the "Testing" table in the documentation):
- *   - Stats clamp at 0 and 100.
- *   - Zero energy throws TaskBlockedException for a SocialTask / CodeTask.
- *   - Sleeping before noon is a nap; sleeping after noon wakes at 8:00 on the next day.
- *   - Ending is BAD with no work done and GOOD when healthy with enough work done.
- */
+import java.util.Random;
+
+public class GameTest {
+
+    public static void main(String[] args) throws TaskBlockedException {
+        drinkWaterRestoresHydration();
+        gameRunAppliesWaterActionAndTimeCosts();
+        drinkWaterIsAvailableAtZeroEnergy();
+    }
+
+    private static void drinkWaterRestoresHydration() throws TaskBlockedException {
+        Player player = new Player();
+        new PhysiologicalTask().perform(player, 8);
+
+        assert player.get(Stat.HYDRATION) == 90;
+    }
+
+    private static void gameRunAppliesWaterActionAndTimeCosts() throws TaskBlockedException {
+        Game game = new Game(new Random(0));
+        game.run(new PhysiologicalTask());
+
+        assert game.getHour() == 9;
+        assert game.getPlayer().get(Stat.HYDRATION) == 88;
+        assert game.getPlayer().get(Stat.ENERGY) == 68;
+    }
+
+    private static void drinkWaterIsAvailableAtZeroEnergy() throws TaskBlockedException {
+        Game game = new Game(new Random(0));
+        game.getPlayer().change(Stat.ENERGY, -70);
+        game.run(new PhysiologicalTask());
+
+        assert game.getHour() == 9;
+        assert game.getPlayer().get(Stat.HYDRATION) == 88;
+        assert game.getPlayer().get(Stat.ENERGY) == 0;
+    }
+}

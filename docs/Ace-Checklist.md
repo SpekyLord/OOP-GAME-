@@ -8,8 +8,8 @@
 
 ## Checklist
 
-- [ ] Confirm action names, costs, stat changes, and the sleep cutoff with Francis.
-- [ ] Implement one recovery action in `PhysiologicalTask` first and hand it off for the initial playable turn.
+- [x] Confirm action names, costs, stat changes, and the sleep cutoff with Francis.
+- [x] Implement one recovery action in `PhysiologicalTask` first and hand it off for the initial playable turn.
 - [ ] Complete `PhysiologicalTask` and `SocialTask` with the agreed stat effects and energy requirements.
 - [ ] Implement `SleepTask` using the agreed nap and overnight rules. Let the game engine handle day rollover.
 - [ ] Verify an action’s time and stat effects, social action blocking at zero energy, and recovery at zero energy. Check rest just before noon and at noon.
