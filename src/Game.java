@@ -1,13 +1,137 @@
-/*
- * Game — rules, clock and day counter (STUB, no code yet). No UI code, so it is testable.
- *
- * Purpose:   The "engine". Owns the Player, the current day (1..5) and hour (starts 8:00).
- * Planned:   run(Task)         -> performs the task, advances the clock, drains stats over time,
- *                                 rolls over to the next day (sleeping, or passing out at midnight).
- *            period()          -> Morning / Afternoon / Night from the hour.
- *            bathroomUrge()    -> random chance of the forced bathroom pop-up.
- *            bathroom(boolean) -> going is fine; holding it lowers the psychological stats.
- *            isOver()          -> after day 5 or when sanity hits 0 (burned out).
- *            ending()          -> picks GOOD / NEUTRAL / BAD from final stats and work done.
- * Talks to:  Player, Task, Ending, TaskBlockedException.
- */
+import java.util.Objects;
+import java.util.Random;
+
+public class Game {
+
+    private static final int TOTAL_DAYS = 5;
+    private static final int STARTING_HOUR = 8;
+    private static final int NOON = 12;
+    private static final int EVENING = 18;
+    private static final int MIDNIGHT = 24;
+    private static final int REQUIRED_ASSIGNMENTS = 3;
+    private static final int HEALTHY_STAT_VALUE = 50;
+    private static final int BATHROOM_CHANCE_PERCENT = 15;
+
+    private final Player player = new Player();
+    private final Random random;
+    private int day = 1;
+    private int hour = STARTING_HOUR;
+    private boolean breakFinished;
+    private boolean bathroomPending;
+
+    public Game() {
+        this(new Random());
+    }
+
+    Game(Random random) {
+        this.random = Objects.requireNonNull(random, "random");
+    }
+
+    public Player getPlayer() {
+        return player;
+    }
+
+    public int getDay() {
+        return day;
+    }
+
+    public int getHour() {
+        return hour;
+    }
+
+    public String run(Task task) throws TaskBlockedException {
+        if (isOver()) {
+            throw new IllegalStateException("The game has already ended.");
+        }
+        if (bathroomPending) {
+            throw new IllegalStateException("Resolve the bathroom choice before starting another task.");
+        }
+
+        boolean sleepsOvernight = task.isSleep() && hour >= NOON;
+        int hoursUntilMidnight = MIDNIGHT - hour;
+        int hoursToAdvance = sleepsOvernight
+                ? hoursUntilMidnight
+                : Math.min(task.cost(hour), hoursUntilMidnight);
+        double drainFactor = task.drainFactor();
+        if (hoursToAdvance < 0 || !Double.isFinite(drainFactor) || drainFactor < 0 || drainFactor > 1) {
+            throw new IllegalArgumentException("Task cost must be nonnegative and its drain factor must be between 0 and 1.");
+        }
+
+        String message = task.perform(player, hour);
+        if (isOver()) {
+            return message;
+        }
+
+        // After the final midnight, the break is over, so there are no more overnight hours.
+        int hoursToDrain = hoursToAdvance;
+        if (sleepsOvernight && day < TOTAL_DAYS) {
+            hoursToDrain += STARTING_HOUR;
+        }
+        drainStats(hoursToDrain, drainFactor);
+
+        hour += hoursToAdvance;
+        if (hour == MIDNIGHT) {
+            if (day == TOTAL_DAYS) {
+                breakFinished = true;
+            } else {
+                day++;
+                hour = STARTING_HOUR;
+            }
+        }
+
+        bathroomPending = !isOver() && random.nextInt(100) < BATHROOM_CHANCE_PERCENT;
+        return message;
+    }
+
+    private void drainStats(int hoursElapsed, double drainFactor) {
+        player.change(Stat.HUNGER, -(int) Math.round(hoursElapsed * drainFactor));
+        player.change(Stat.HYDRATION, -(int) Math.round(hoursElapsed * drainFactor * 2));
+        player.change(Stat.ENERGY, -(int) Math.round(hoursElapsed * drainFactor * 2));
+    }
+
+    public String period() {
+        if (hour < NOON) {
+            return "Morning";
+        }
+        if (hour < EVENING) {
+            return "Afternoon";
+        }
+        return "Night";
+    }
+
+    public boolean bathroomUrge() {
+        return bathroomPending;
+    }
+
+    public void bathroom(boolean goesToBathroom) {
+        if (!bathroomPending || isOver()) {
+            throw new IllegalStateException("There is no bathroom choice to resolve.");
+        }
+
+        bathroomPending = false;
+        if (!goesToBathroom) {
+            player.change(Stat.MOTIVATION, -3);
+            player.change(Stat.SANITY, -5);
+        }
+    }
+
+    public boolean isOver() {
+        return breakFinished || player.isBurnedOut();
+    }
+
+    public Ending ending() {
+        if (!isOver()) {
+            throw new IllegalStateException("The ending is available after the game ends.");
+        }
+        if (player.isBurnedOut() || player.getWorkDone() < REQUIRED_ASSIGNMENTS) {
+            return Ending.BAD;
+        }
+
+        for (Stat stat : Stat.values()) {
+            if (player.get(stat) < HEALTHY_STAT_VALUE) {
+                return Ending.NEUTRAL;
+            }
+        }
+        return Ending.GOOD;
+    }
+}

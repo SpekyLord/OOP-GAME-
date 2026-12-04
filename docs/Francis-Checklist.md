@@ -11,7 +11,7 @@
 - [ ] Agree with Ace, Mesiah, and Von on how `Game.run(Task)` reports a completed, blocked, or canceled action. Confirm sleep rollover, puzzle cancellation, and ending rules before the features depend on them.
 - [x] Implement `Stat` and `Player`. Keep stats private, clamp changes to 0–100, and expose the state the game needs.
 - [x] Implement abstract `Task` and `TaskBlockedException`. Reject energy-dependent actions at zero energy before applying any effects.
-- [ ] Implement `Game` and `Ending`. Handle action effects, the clock, stat drain, day rollover, bathroom choices, and the three endings.
+- [x] Implement `Game` and `Ending`. Handle action effects, the clock, stat drain, day rollover, bathroom choices, and the three endings.
 - [ ] Integrate one of Ace’s recovery actions and have Von connect it to the GUI. Verify the clock, stat bar, and log update.
 - [ ] Integrate the remaining actions and puzzles, then run `GameTest` with assertions enabled. Cover stat limits, blocked actions, day rollover, bathroom choices, and all endings.
 - [ ] Run a complete Swing playthrough and give Jules the final code and observed test results for the report and UML.

@@ -1,8 +1,21 @@
-/*
- * Ending — enum of the three endings (STUB, no code yet). Each holds a title and closing text.
- *
- *   GOOD    "SIGNAL: CONNECTED"  all stats healthy and enough work done; splash: character leaves the room.
- *   NEUTRAL "ANOTHER DAY"        deadlines met but stats uneven; splash: coffee and an open laptop.
- *   BAD     "BURNED OUT"         sanity hit 0 or too little done; splash: character under a blanket, phone glowing.
- * Chosen by Game.ending(); shown by GameWindow.
- */
+public enum Ending {
+    GOOD("SIGNAL: CONNECTED", "You finished your assignments and made time to take care of yourself."),
+    NEUTRAL("ANOTHER DAY", "You met your deadlines. A cup of coffee and an open laptop are still waiting."),
+    BAD("BURNED OUT", "The break took more out of you than you had left to give.");
+
+    private final String title;
+    private final String closingText;
+
+    Ending(String title, String closingText) {
+        this.title = title;
+        this.closingText = closingText;
+    }
+
+    public String getTitle() {
+        return title;
+    }
+
+    public String getClosingText() {
+        return closingText;
+    }
+}

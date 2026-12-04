@@ -1,4 +1,6 @@
 import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.Set;
 
 public class Player {
 
@@ -7,6 +9,8 @@ public class Player {
     private static final int STARTING_STAT_VALUE = 70;
 
     private final EnumMap<Stat, Integer> stats = new EnumMap<>(Stat.class);
+
+    private final Set<String> completedAssignmentIds = new HashSet<>();
 
     public Player() {
         for (Stat stat : Stat.values()) {
@@ -28,5 +32,20 @@ public class Player {
         }
 
         stats.put(stat, (int) updatedValue);
+    }
+
+    public boolean completeWork(String assignmentId) {
+        if (assignmentId == null || assignmentId.isBlank()) {
+            throw new IllegalArgumentException("An assignment ID is required.");
+        }
+        return completedAssignmentIds.add(assignmentId);
+    }
+
+    public int getWorkDone() {
+        return completedAssignmentIds.size();
+    }
+
+    public boolean isBurnedOut() {
+        return get(Stat.SANITY) == 0;
     }
 }
