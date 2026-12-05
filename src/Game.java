@@ -8,14 +8,16 @@ public class Game {
     private static final int NOON = 12;
     private static final int EVENING = 18;
     private static final int MIDNIGHT = 24;
-    private static final int REQUIRED_ASSIGNMENTS = 3;
+    private static final int REQUIRED_ASSIGNMENTS = 15;
     private static final int HEALTHY_STAT_VALUE = 50;
     private static final int BATHROOM_CHANCE_PERCENT = 15;
+    private static final int MAX_ACTION_POINTS = 8;
 
     private final Player player = new Player();
     private final Random random;
     private int day = 1;
     private int hour = STARTING_HOUR;
+    private int actionPoints = MAX_ACTION_POINTS;
     private boolean breakFinished;
     private boolean bathroomPending;
 
@@ -39,6 +41,14 @@ public class Game {
         return hour;
     }
 
+    public int getActionPoints() {
+        return actionPoints;
+    }
+
+    public int getMaxActionPoints() {
+        return MAX_ACTION_POINTS;
+    }
+
     public String run(Task task) throws TaskBlockedException {
         if (isOver()) {
             throw new IllegalStateException("The game has already ended.");
@@ -53,14 +63,27 @@ public class Game {
                 ? hoursUntilMidnight
                 : Math.min(task.cost(hour), hoursUntilMidnight);
         double drainFactor = task.drainFactor();
+        int apCost = task.actionPointCost();
+        int apRestore = task.actionPointRestore(hour);
         if (hoursToAdvance < 0 || !Double.isFinite(drainFactor) || drainFactor < 0 || drainFactor > 1) {
             throw new IllegalArgumentException("Task cost must be nonnegative and its drain factor must be between 0 and 1.");
+        }
+        if (apCost < 0 || apRestore < 0) {
+            throw new IllegalArgumentException("Action point cost and restore values must be nonnegative.");
+        }
+        if (apCost > actionPoints) {
+            throw new TaskBlockedException(
+                    task.getName() + " requires " + apCost + " AP (you have " + actionPoints
+                    + " AP left). Take a nap or sleep to recover AP."
+            );
         }
 
         String message = task.perform(player, hour);
         if (isOver()) {
             return message;
         }
+
+        actionPoints = Math.min(MAX_ACTION_POINTS, Math.max(0, actionPoints - apCost + apRestore));
 
         // After the final midnight, the break is over, so there are no more overnight hours.
         int hoursToDrain = hoursToAdvance;
@@ -76,6 +99,7 @@ public class Game {
             } else {
                 day++;
                 hour = STARTING_HOUR;
+                actionPoints = MAX_ACTION_POINTS;
             }
         }
 

@@ -35,4 +35,12 @@ public abstract class Task {
     public boolean isSleep() {
         return false;
     }
+
+    public int actionPointCost() {
+        return 1;
+    }
+
+    public int actionPointRestore(int hourNow) {
+        return 0;
+    }
 }

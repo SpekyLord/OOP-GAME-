@@ -12,6 +12,7 @@ public class SleepTask extends Task {
     private static final int NOON = 12;
     private static final int MIDNIGHT = 24;
     private static final int NAP_HOURS = 2;
+    private static final int NAP_AP_RESTORE = 2;
     private static final double SLEEP_DRAIN_FACTOR = 0.25;
 
     public SleepTask() {
@@ -41,15 +42,25 @@ public class SleepTask extends Task {
     }
 
     @Override
+    public int actionPointCost() {
+        return 0;
+    }
+
+    @Override
+    public int actionPointRestore(int hourNow) {
+        return hourNow < NOON ? NAP_AP_RESTORE : 0;
+    }
+
+    @Override
     protected String apply(Player player, int hourNow) {
         if (hourNow < NOON) {
             player.change(Stat.ENERGY, 25);
             player.change(Stat.SANITY, 5);
-            return "Took a 2-hour daytime nap (+25 Energy, +5 Sanity).";
+            return "Took a 2-hour daytime nap (+25 Energy, +5 Sanity, +2 AP).";
         }
         player.change(Stat.ENERGY, 75);
         player.change(Stat.SANITY, 10);
         player.change(Stat.MOTIVATION, 5);
-        return "Slept through the night until morning (+75 Energy, +10 Sanity, +5 Motivation).";
+        return "Slept through the night until morning (+75 Energy, +10 Sanity, +5 Motivation, AP refilled).";
     }
 }
