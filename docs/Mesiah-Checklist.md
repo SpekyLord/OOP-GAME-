@@ -8,10 +8,10 @@
 
 ## Checklist
 
-- [ ] Confirm with Francis how wrong answers affect stats, whether cancellation costs time, and who records completed assignment IDs.
-- [ ] Define the `Asker` contract with Von so Swing can display questions and report a choice or cancellation.
-- [ ] Write a small pool of original Java questions with clear answer choices and correct answers.
-- [ ] Implement `CodeTask` using the shared `Task` contract. Award work only when an assignment is completed and only once per assignment ID.
-- [ ] Verify correct answers, wrong-answer penalties, cancellation with no credit, duplicate attempts, and zero-energy blocking with scripted inputs.
+- [x] Confirm with Francis how wrong answers affect stats, whether cancellation costs time, and who records completed assignment IDs.
+- [x] Define the `Asker` contract with Von so Swing can display questions and report a choice or cancellation.
+- [x] Write a small pool of original Java questions with clear answer choices and correct answers.
+- [x] Implement `CodeTask` using the shared `Task` contract. Award work only when an assignment is completed and only once per assignment ID.
+- [x] Verify correct answers, wrong-answer penalties, cancellation with no credit, duplicate attempts, and zero-energy blocking with scripted inputs.
 - [ ] Give Von the puzzle dialog contract and give Jules the test inputs, expected results, actual results, and pass/fail status.
 - [ ] Prepare my own reflection and self/peer evaluation. Rehearse my speaking part and questions about my contribution.
