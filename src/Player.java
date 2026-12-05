@@ -41,6 +41,10 @@ public class Player {
         return completedAssignmentIds.add(assignmentId);
     }
 
+    public boolean hasCompletedWork(String assignmentId) {
+        return assignmentId != null && completedAssignmentIds.contains(assignmentId);
+    }
+
     public int getWorkDone() {
         return completedAssignmentIds.size();
     }

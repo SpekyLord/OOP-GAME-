@@ -5,7 +5,7 @@ import java.util.Random;
 import java.util.Set;
 
 /*
- * Scripted unit checks for CodeTask (Mesiah's component).
+ * Scripted unit checks for CodeTask and JavaCodeRunner (Mesiah's component).
  * Run with:
  *   javac -encoding UTF-8 -d out src/*.java tests/CodeTaskTest.java
  *   java -ea -cp out CodeTaskTest
@@ -13,19 +13,19 @@ import java.util.Set;
 public class CodeTaskTest {
 
     public static void main(String[] args) throws TaskBlockedException {
-        testPoolHas50UniqueQuestions();
-        testPracticalPoolHasAtLeast30UniqueTasksAndCoversSubjects();
-        testVonFourArgConstructorAndGetter();
-        testDefaultFourArgRuns3MultipleChoiceAnd2PracticalFallback();
-        testHybridTypedAnswerAcceptsFlexibleSpacing();
-        testTypedAnswerWrongRetryContinuesAndCancel();
+        testPoolHas50UniqueBeginnerQuestions();
+        testPracticalPoolHas32TasksAcross4Subjects();
+        testJavaCodeRunnerCompileRunAndError();
+        testSubjectFourArgRuns3MultipleChoiceAnd2PracticalFallback();
+        testMiniIdeRunsRealJavaCodeAndKeepsEditorCodeOnRetry();
+        testTypedRetryExhaustedContinuesAndCancel();
         testCleanPassAwardsWorkAndBonus();
         testRetryWithinLimitSucceeds();
         testExhaustingRetriesContinuesAndCompilesStats();
         testAllItemsMissedGivesNoWorkCredit();
         testFiveItemFourRightOneWrongBalancedNetGain();
         testCancelGivesNoCreditOptionA();
-        testDuplicateAssignmentGivesNoExtraCredit();
+        testCompletedAssignmentCannotBeChosenAgain();
         testZeroEnergyBlocksBeforePuzzle();
         testNightWrongAnswerExtraPenalty();
         testBurnoutEndsGame();
@@ -42,23 +42,33 @@ public class CodeTaskTest {
     private static List<CodeTask.PracticalTask> samplePracticals() {
         return List.of(
                 new CodeTask.PracticalTask(
-                        "oop-lab-2",
-                        "Call parent constructor with name, hours, and true.",
-                        new String[]{"super(name, hours, true);"},
-                        new String[]{"this(name, hours, true);", "super(name, hours, true);"},
-                        1
+                        "cs-102",
+                        "Write a simple for loop printing 1 to 3 (one per line).",
+                        "public class Solution {\n    public static void main(String[] args) {\n        // TODO\n    }\n}",
+                        "1\n2\n3",
+                        "for",
+                        new String[]{
+                                "for (int i = 1; i <= 3; i++) { System.out.println(i); }",
+                                "System.out.println(1);"
+                        },
+                        0
                 ),
                 new CodeTask.PracticalTask(
-                        "oop-lab-2",
-                        "Write the override annotation.",
-                        new String[]{"@Override"},
-                        new String[]{"@Override", "@Overload"},
+                        "cs-102",
+                        "Print Pass if score >= 60.",
+                        "public class Solution {\n    public static void main(String[] args) {\n        int score = 75;\n    }\n}",
+                        "Pass",
+                        "if",
+                        new String[]{
+                                "if (score >= 60) System.out.println(\"Pass\");",
+                                "System.out.println(\"Fail\");"
+                        },
                         0
                 )
         );
     }
 
-    private static void testPoolHas50UniqueQuestions() {
+    private static void testPoolHas50UniqueBeginnerQuestions() {
         List<CodeTask.Puzzle> pool = CodeTask.getQuestionPool();
         assert pool.size() >= 50 : "Expected at least 50 questions, got " + pool.size();
 
@@ -69,9 +79,15 @@ public class CodeTaskTest {
             int idx = puzzle.getCorrectIndex();
             assert idx >= 0 && idx < puzzle.getOptions().length : "Invalid correctIndex";
         }
+
+        assert CodeTask.getQuestionsForSubject("cs101-a1").size() == 15;
+        assert CodeTask.getQuestionsForSubject("cs102-a2").size() == 15;
+        assert CodeTask.getQuestionsForSubject("cs103-a1").size() == 10;
+        assert CodeTask.getQuestionsForSubject("cs104-a2").size() == 10;
+        assert CodeTask.getQuestionsForSubject("unknown").size() == pool.size();
     }
 
-    private static void testPracticalPoolHasAtLeast30UniqueTasksAndCoversSubjects() {
+    private static void testPracticalPoolHas32TasksAcross4Subjects() {
         List<CodeTask.PracticalTask> pool = CodeTask.getPracticalPool();
         assert pool.size() >= 30 : "Expected at least 30 practical tasks, got " + pool.size();
 
@@ -79,13 +95,11 @@ public class CodeTaskTest {
         for (CodeTask.PracticalTask task : pool) {
             boolean unique = seenPrompts.add(task.getPrompt());
             assert unique : "Duplicate practical prompt: " + task.getPrompt();
-
-            String workingChoice = task.getFallbackOptions()[task.getCorrectOptionIndex()];
-            assert task.matchesTypedAnswer(workingChoice)
-                    : "Fallback option must match typed answer for: " + task.getPrompt();
+            assert !task.getStarterCode().isBlank() : "Starter code missing";
+            assert !task.getExpectedOutput().isBlank() : "Expected output missing";
         }
 
-        String[] subjects = {"oop-lab-1", "oop-lab-2", "oop-lab-3", "oop-lab-4"};
+        String[] subjects = {"cs-101", "cs-102", "cs-103", "cs-104"};
         for (String subject : subjects) {
             List<CodeTask.PracticalTask> subjectTasks = CodeTask.getPracticalTasksForSubject(subject);
             assert subjectTasks.size() == 8 : "Expected 8 tasks for " + subject + ", got " + subjectTasks.size();
@@ -93,35 +107,47 @@ public class CodeTaskTest {
                 assert subject.equals(task.getSubjectId());
             }
         }
-
-        // Unknown subject falls back to the full library.
+        assert CodeTask.getPracticalTasksForSubject("cs101-a1").size() == 8;
         assert CodeTask.getPracticalTasksForSubject("custom-lab").size() == pool.size();
     }
 
-    private static void testVonFourArgConstructorAndGetter() throws TaskBlockedException {
-        Game game = new Game(new Random(1));
-        CodeTask.Asker cancelAsker = (q, opts) -> -1;
-        CodeTask lab = new CodeTask("oop-lab-1", "CS-101: OOP Fundamentals (2h)", 2, cancelAsker);
+    private static void testJavaCodeRunnerCompileRunAndError() {
+        // 1. Valid beginner loop
+        String validCode = "public class Solution {\n"
+                + "    public static void main(String[] args) {\n"
+                + "        for (int i = 1; i <= 3; i++) {\n"
+                + "            System.out.println(i);\n"
+                + "        }\n"
+                + "    }\n"
+                + "}";
+        JavaCodeRunner.RunResult ok = JavaCodeRunner.run(validCode);
+        assert ok.isCompiled() : "Expected compile success: " + ok.getErrorOutput();
+        assert ok.isSuccess() : "Expected run success: " + ok.getErrorOutput();
+        assert "1\n2\n3".equals(JavaCodeRunner.normalizeOutput(ok.getStdout()));
 
-        assert "oop-lab-1".equals(lab.getAssignmentId());
-        String msg = game.run(lab);
-        assert game.getPlayer().getWorkDone() == 0;
-        assert game.getHour() == 10;
-        assert msg.contains("canceled");
+        // 2. Auto-wrap raw beginner statement
+        JavaCodeRunner.RunResult wrapped = JavaCodeRunner.run("System.out.println(2 + 3);");
+        assert wrapped.isSuccess() : "Expected wrapped snippet to run: " + wrapped.getErrorOutput();
+        assert "5".equals(JavaCodeRunner.normalizeOutput(wrapped.getStdout()));
+
+        // 3. Syntax error (missing semicolon)
+        JavaCodeRunner.RunResult broken = JavaCodeRunner.run("System.out.println(\"oops\")");
+        assert !broken.isCompiled() : "Expected compile error on missing semicolon";
+        assert !broken.getErrorOutput().isBlank();
     }
 
-    private static void testDefaultFourArgRuns3MultipleChoiceAnd2PracticalFallback() throws TaskBlockedException {
+    private static void testSubjectFourArgRuns3MultipleChoiceAnd2PracticalFallback() throws TaskBlockedException {
         Game game = new Game(new Random(1));
         List<String> prompts = new ArrayList<>();
 
         CodeTask.Asker smartAsker = (prompt, opts) -> {
             prompts.add(prompt);
-            for (CodeTask.Puzzle puzzle : CodeTask.getQuestionPool()) {
+            for (CodeTask.Puzzle puzzle : CodeTask.getQuestionsForSubject("cs102-a1")) {
                 if (prompt.contains(puzzle.getQuestion())) {
                     return puzzle.getCorrectIndex();
                 }
             }
-            for (CodeTask.PracticalTask practical : CodeTask.getPracticalTasksForSubject("oop-lab-2")) {
+            for (CodeTask.PracticalTask practical : CodeTask.getPracticalTasksForSubject("cs102-a1")) {
                 if (prompt.contains(practical.getPrompt())) {
                     return practical.getCorrectOptionIndex();
                 }
@@ -129,7 +155,7 @@ public class CodeTaskTest {
             return -1;
         };
 
-        CodeTask lab = new CodeTask("oop-lab-2", "CS-102: Inheritance & Polymorphism (2h)", 2, smartAsker);
+        CodeTask lab = new CodeTask("cs102-a1", "Assignment 1: If / Else Decisions (2h)", 2, smartAsker);
         String msg = game.run(lab);
 
         assert prompts.size() == 5 : "Expected 3 MC + 2 practical = 5 prompts, got " + prompts.size();
@@ -139,22 +165,43 @@ public class CodeTaskTest {
         assert prompts.get(3).contains("Practical Coding (4 of 5)");
         assert prompts.get(4).contains("Practical Coding (5 of 5)");
         assert game.getPlayer().getWorkDone() == 1;
-        assert msg.contains("Completed CS-102");
+        assert msg.contains("Completed Assignment 1");
     }
 
-    private static void testHybridTypedAnswerAcceptsFlexibleSpacing() throws TaskBlockedException {
+    private static void testMiniIdeRunsRealJavaCodeAndKeepsEditorCodeOnRetry() throws TaskBlockedException {
         Game game = new Game(new Random(1));
         int[] mcAnswers = {1, 0};
         int[] mcIdx = {0};
-        String[] typedAnswers = {"  super( name , hours , true ) ;  ", "  @Override  "};
-        int[] typedIdx = {0};
+
+        List<String> seenPrompts = new ArrayList<>();
+        List<String> seenStarterCodes = new ArrayList<>();
+        int[] ideCall = {0};
+
+        CodeTask.TextAsker ideAsker = (prompt, starterCode) -> {
+            seenPrompts.add(prompt);
+            seenStarterCodes.add(starterCode);
+            int call = ideCall[0]++;
+            if (call == 0) {
+                // First attempt on task 1: prints 1..2 instead of 1..3 -> triggers retry
+                return "public class Solution {\n    public static void main(String[] args) {\n"
+                        + "        for (int i = 1; i <= 2; i++) System.out.println(i);\n    }\n}";
+            }
+            if (call == 1) {
+                // Retry on task 1: fixed loop 1..3 (verify previous code stayed in starterCode!)
+                return "public class Solution {\n    public static void main(String[] args) {\n"
+                        + "        for (int i = 1; i <= 3; i++) System.out.println(i);\n    }\n}";
+            }
+            // Task 2: valid if statement printing Pass
+            return "public class Solution {\n    public static void main(String[] args) {\n"
+                    + "        int score = 75;\n        if (score >= 60) System.out.println(\"Pass\");\n    }\n}";
+        };
 
         CodeTask task = new CodeTask(
-                "oop-lab-2",
-                "Hybrid Lab",
+                "cs102-a1",
+                "Mini IDE Lab",
                 2,
                 (q, opts) -> mcAnswers[mcIdx[0]++],
-                prompt -> typedAnswers[typedIdx[0]++],
+                ideAsker,
                 samplePuzzles(),
                 2,
                 samplePracticals(),
@@ -165,25 +212,35 @@ public class CodeTaskTest {
         String msg = game.run(task);
         Player player = game.getPlayer();
 
+        assert seenPrompts.size() == 3;
+        assert seenPrompts.get(1).contains("Retry 1 of 2");
+        assert seenPrompts.get(1).contains("Output did not match");
+        // Verify the IDE preserved the student's previous attempt on retry
+        assert seenStarterCodes.get(1).contains("i <= 2");
         assert player.getWorkDone() == 1;
-        // 4/4 right: 70 + 4*2 = 78 sanity; 70 + 4*2 + 3 clean pass = 81 motivation
+        // Solved within retries: 4/4 right, 0 counted wrong -> 70 + 8 = 78 Sanity, 70 + 8 + 3 = 81 Motivation
         assert player.get(Stat.SANITY) == 78;
         assert player.get(Stat.MOTIVATION) == 81;
         assert msg.contains("Clean pass bonus!");
     }
 
-    private static void testTypedAnswerWrongRetryContinuesAndCancel() throws TaskBlockedException {
-        // Case 1: Practical item 1 fails all 3 tries (1 wrong counted: -6/-4), item 2 typed right (+2/+2).
+    private static void testTypedRetryExhaustedContinuesAndCancel() throws TaskBlockedException {
+        // Case 1: Practical item 1 fails all 3 tries (missing 'for' keyword), continues to item 2, item 2 passes.
         Game continueGame = new Game(new Random(1));
         List<String> typedPrompts = new ArrayList<>();
-        String[] typedInputs = {"wrong1;", "wrong2;", "wrong3;", "@Override"};
         int[] idx = {0};
+        String[] typedInputs = {
+                "System.out.println(\"no loop\");",
+                "System.out.println(\"still no loop\");",
+                "System.out.println(\"final fail\");",
+                "int score = 75; if (score >= 60) System.out.println(\"Pass\");"
+        };
         CodeTask continueTask = new CodeTask(
-                "oop-lab-2",
+                "cs102-a2",
                 "Typed Continue Lab",
                 2,
                 (q, opts) -> -1,
-                prompt -> {
+                (prompt, starter) -> {
                     typedPrompts.add(prompt);
                     return typedInputs[idx[0]++];
                 },
@@ -199,10 +256,10 @@ public class CodeTaskTest {
 
         assert typedPrompts.size() == 4;
         assert typedPrompts.get(1).contains("Retry 1 of 2");
+        assert typedPrompts.get(1).contains("for");
         assert typedPrompts.get(2).contains("Retry 2 of 2");
         assert typedPrompts.get(3).contains("out of retries");
         assert player.getWorkDone() == 1;
-        // 70 - 6 (1 wrong item) + 2 (1 right item) = 66 sanity; 70 - 4 + 2 = 68 motivation
         assert player.get(Stat.SANITY) == 66;
         assert player.get(Stat.MOTIVATION) == 68;
         assert continueGame.getHour() == 10;
@@ -211,11 +268,11 @@ public class CodeTaskTest {
         // Case 2: Returning null from TextAsker cancels with no credit under Option A.
         Game cancelGame = new Game(new Random(1));
         CodeTask cancelTask = new CodeTask(
-                "oop-lab-2",
+                "cs102-a3",
                 "Typed Cancel Lab",
                 2,
                 (q, opts) -> -1,
-                prompt -> null,
+                (prompt, starter) -> null,
                 List.of(),
                 0,
                 samplePracticals(),
@@ -234,13 +291,12 @@ public class CodeTaskTest {
         int[] answers = {1, 0};
         int[] idx = {0};
         CodeTask task = new CodeTask(
-                "lab-1", "Lab 1", 2, (q, opts) -> answers[idx[0]++], samplePuzzles(), 2, new Random(1));
+                "cs101-a1", "Lab 1", 2, (q, opts) -> answers[idx[0]++], samplePuzzles(), 2, new Random(1));
 
         String msg = game.run(task);
         Player player = game.getPlayer();
 
         assert player.getWorkDone() == 1;
-        // 70 + 2*2 = 74 sanity; 70 + 2*2 + 3 clean-pass bonus = 77 motivation
         assert player.get(Stat.SANITY) == 74;
         assert player.get(Stat.MOTIVATION) == 77;
         assert game.getHour() == 10;
@@ -251,7 +307,6 @@ public class CodeTaskTest {
     private static void testRetryWithinLimitSucceeds() throws TaskBlockedException {
         Game game = new Game(new Random(1));
         List<String> prompts = new ArrayList<>();
-        // Q1 wrong once then right on Retry 1; Q2 right -> 0 counted wrong!
         int[] answers = {0, 1, 0};
         int[] idx = {0};
         CodeTask.Asker asker = (q, opts) -> {
@@ -259,7 +314,7 @@ public class CodeTaskTest {
             return answers[idx[0]++];
         };
         CodeTask task = new CodeTask(
-                "lab-1", "Lab 1", 2, asker, samplePuzzles(), 2, new Random(1));
+                "cs101-a1", "Lab 1", 2, asker, samplePuzzles(), 2, new Random(1));
 
         String msg = game.run(task);
         Player player = game.getPlayer();
@@ -267,7 +322,6 @@ public class CodeTaskTest {
         assert prompts.size() == 3;
         assert prompts.get(1).contains("Retry 1 of 2");
         assert player.getWorkDone() == 1;
-        // Solved within retries: no penalty deducted -> 70 + 4 = 74 sanity, 70 + 4 + 3 = 77 motivation
         assert player.get(Stat.SANITY) == 74;
         assert player.get(Stat.MOTIVATION) == 77;
         assert msg.contains("2/2 right, 0 wrong");
@@ -276,7 +330,6 @@ public class CodeTaskTest {
     private static void testExhaustingRetriesContinuesAndCompilesStats() throws TaskBlockedException {
         Game game = new Game(new Random(1));
         List<String> prompts = new ArrayList<>();
-        // Q1 fails all 3 tries (1 counted wrong), then continues to Q2 and answers Q2 right (index 0)
         int[] answers = {0, 0, 0, 0};
         int[] idx = {0};
         CodeTask.Asker asker = (q, opts) -> {
@@ -284,7 +337,7 @@ public class CodeTaskTest {
             return answers[idx[0]++];
         };
         CodeTask task = new CodeTask(
-                "lab-1", "Lab 1", 2, asker, samplePuzzles(), 2, new Random(1));
+                "cs101-a1", "Lab 1", 2, asker, samplePuzzles(), 2, new Random(1));
 
         String msg = game.run(task);
         Player player = game.getPlayer();
@@ -293,7 +346,6 @@ public class CodeTaskTest {
         assert prompts.get(2).contains("Retry 2 of 2");
         assert prompts.get(3).contains("out of retries");
         assert player.getWorkDone() == 1;
-        // 70 - 6 (1 wrong item) + 2 (1 right item) = 66 sanity; 70 - 4 + 2 = 68 motivation
         assert player.get(Stat.SANITY) == 66;
         assert player.get(Stat.MOTIVATION) == 68;
         assert game.getHour() == 10;
@@ -303,7 +355,6 @@ public class CodeTaskTest {
     private static void testAllItemsMissedGivesNoWorkCredit() throws TaskBlockedException {
         Game game = new Game(new Random(1));
         List<String> prompts = new ArrayList<>();
-        // Q1 fails all 3 tries (0, 0, 0), Q2 fails all 3 tries (1, 1, 1) -> 0/2 right, 2 wrong
         int[] answers = {0, 0, 0, 1, 1, 1};
         int[] idx = {0};
         CodeTask.Asker alwaysWrong = (q, opts) -> {
@@ -311,14 +362,13 @@ public class CodeTaskTest {
             return answers[idx[0]++];
         };
         CodeTask task = new CodeTask(
-                "lab-1", "Lab 1", 2, alwaysWrong, samplePuzzles(), 2, new Random(1));
+                "cs101-a1", "Lab 1", 2, alwaysWrong, samplePuzzles(), 2, new Random(1));
 
         String msg = game.run(task);
         Player player = game.getPlayer();
 
         assert prompts.size() == 6;
         assert player.getWorkDone() == 0;
-        // 70 - 2*6 = 58 sanity; 70 - 2*4 = 62 motivation
         assert player.get(Stat.SANITY) == 58;
         assert player.get(Stat.MOTIVATION) == 62;
         assert game.getHour() == 10;
@@ -333,21 +383,20 @@ public class CodeTaskTest {
                 new CodeTask.Puzzle("Q2", new String[]{"Right", "Wrong"}, 0),
                 new CodeTask.Puzzle("Q3", new String[]{"Wrong", "Right"}, 1)
         );
-        // Item 1 (MC): 1 wrong retry then right (0 counted wrong)
-        // Item 2 (MC): fails all 3 tries (1 counted wrong: -6 Sanity, -4 Motivation)
-        // Item 3 (MC): right
         int[] mcAnswers = {0, 1, 1, 1, 1, 1};
         int[] mcIdx = {0};
-        // Item 4 & 5 (Practical): both right
-        String[] typedAnswers = {"super(name, hours, true);", "@Override"};
+        String[] typedAnswers = {
+                "for (int i = 1; i <= 3; i++) System.out.println(i);",
+                "int score = 75; if (score >= 60) System.out.println(\"Pass\");"
+        };
         int[] typedIdx = {0};
 
         CodeTask task = new CodeTask(
-                "oop-lab-2",
+                "cs102-a1",
                 "Balanced 5-Item Lab",
                 2,
                 (q, opts) -> mcAnswers[mcIdx[0]++],
-                prompt -> typedAnswers[typedIdx[0]++],
+                (prompt, starter) -> typedAnswers[typedIdx[0]++],
                 threeMc,
                 3,
                 samplePracticals(),
@@ -359,7 +408,6 @@ public class CodeTaskTest {
         Player player = game.getPlayer();
 
         assert player.getWorkDone() == 1;
-        // 4/5 right (+8 Sanity, +8 Motivation) and 1 wrong (-6 Sanity, -4 Motivation) -> net +2 Sanity, +4 Motivation
         assert player.get(Stat.SANITY) == 72;
         assert player.get(Stat.MOTIVATION) == 74;
         assert msg.contains("4/5 right, 1 wrong");
@@ -367,11 +415,10 @@ public class CodeTaskTest {
 
     private static void testCancelGivesNoCreditOptionA() throws TaskBlockedException {
         Game game = new Game(new Random(1));
-        // Answer Q1 right, then cancel (-1) on Q2
         int[] answers = {1, -1};
         int[] idx = {0};
         CodeTask task = new CodeTask(
-                "lab-1", "Lab 1", 2, (q, opts) -> answers[idx[0]++], samplePuzzles(), 2, new Random(1));
+                "cs101-a1", "Lab 1", 2, (q, opts) -> answers[idx[0]++], samplePuzzles(), 2, new Random(1));
 
         String msg = game.run(task);
         Player player = game.getPlayer();
@@ -382,26 +429,33 @@ public class CodeTaskTest {
         assert msg.contains("canceled");
     }
 
-    private static void testDuplicateAssignmentGivesNoExtraCredit() throws TaskBlockedException {
+    private static void testCompletedAssignmentCannotBeChosenAgain() throws TaskBlockedException {
         Game game = new Game(new Random(1));
         CodeTask.Asker rightAnswers = (q, opts) -> q.contains("Q1") ? 1 : 0;
         CodeTask first = new CodeTask(
-                "lab-1", "Lab 1", 2, rightAnswers, samplePuzzles(), 2, new Random(1));
-        CodeTask duplicate = new CodeTask(
-                "lab-1", "Lab 1 Retry", 2, rightAnswers, samplePuzzles(), 2, new Random(1));
+                "cs101-a1", "Assignment 1", 2, rightAnswers, samplePuzzles(), 2, new Random(1));
+        CodeTask sameId = new CodeTask(
+                "cs101-a1", "Assignment 1", 2, rightAnswers, samplePuzzles(), 2, new Random(1));
 
         game.run(first);
         if (game.bathroomUrge()) {
             game.bathroom(true);
         }
-        String msg = game.run(duplicate);
-        Player player = game.getPlayer();
+        int hourAfterFirst = game.getHour();
+        int apAfterFirst = game.getActionPoints();
 
-        assert player.getWorkDone() == 1;
-        // First run gave +4 sanity (74) and +7 motivation (77); second run adds nothing
-        assert player.get(Stat.SANITY) == 74;
-        assert player.get(Stat.MOTIVATION) == 77;
-        assert msg.contains("already completed");
+        boolean blocked = false;
+        try {
+            game.run(sameId);
+        } catch (TaskBlockedException e) {
+            blocked = true;
+            assert e.getMessage().contains("already completed");
+        }
+
+        assert blocked : "Completed assignment must be blocked from running again";
+        assert game.getPlayer().getWorkDone() == 1;
+        assert game.getHour() == hourAfterFirst;
+        assert game.getActionPoints() == apAfterFirst;
     }
 
     private static void testZeroEnergyBlocksBeforePuzzle() {
@@ -411,7 +465,7 @@ public class CodeTaskTest {
         assert player.get(Stat.ENERGY) == 0;
 
         int[] askCount = {0};
-        CodeTask task = new CodeTask("lab-1", "Lab 1", 2, (q, opts) -> {
+        CodeTask task = new CodeTask("cs101-a1", "Lab 1", 2, (q, opts) -> {
             askCount[0]++;
             return 1;
         }, samplePuzzles(), 2, new Random(1));
@@ -444,28 +498,25 @@ public class CodeTaskTest {
         assert game.getHour() == 18;
 
         List<String> prompts = new ArrayList<>();
-        // Q1 fails all 3 tries (-8 night Sanity), Q2 right (+2 Sanity)
         int[] answers = {0, 0, 0, 0};
         int[] idx = {0};
-        CodeTask nightTask = new CodeTask("night-lab", "Night Lab", 2, (q, opts) -> {
+        CodeTask nightTask = new CodeTask("cs101-a2", "Night Lab", 2, (q, opts) -> {
             prompts.add(q);
             return answers[idx[0]++];
         }, samplePuzzles(), 2, new Random(1));
 
         game.run(nightTask);
-        // 70 - 8 (night wrong) + 2 (1 right) = 64 sanity
         assert game.getPlayer().get(Stat.SANITY) == 64;
         assert prompts.get(3).contains("Night fatigue");
     }
 
     private static void testBurnoutEndsGame() throws TaskBlockedException {
         Game game = new Game(new Random(1));
-        game.getPlayer().change(Stat.SANITY, -65); // Sanity = 5
+        game.getPlayer().change(Stat.SANITY, -65);
         assert game.getPlayer().get(Stat.SANITY) == 5;
 
-        // Fail Q1 on all 3 tries -> -6 Sanity drops Sanity to 0 and triggers burnout
         CodeTask task = new CodeTask(
-                "lab-1", "Lab 1", 2, (q, opts) -> 0, samplePuzzles(), 2, new Random(1));
+                "cs101-a1", "Lab 1", 2, (q, opts) -> 0, samplePuzzles(), 2, new Random(1));
         String msg = game.run(task);
 
         assert game.getPlayer().isBurnedOut();

@@ -10,7 +10,7 @@ public class Game {
     private static final int NOON = 12;
     private static final int EVENING = 18;
     private static final int MIDNIGHT = 24;
-    private static final int REQUIRED_ASSIGNMENTS = 15;
+    private static final int REQUIRED_ASSIGNMENTS = 10;
     private static final int HEALTHY_STAT_VALUE = 50;
     private static final int BATHROOM_CHANCE_PERCENT = 15;
     private static final int MAX_ACTION_POINTS = 8;
@@ -57,6 +57,9 @@ public class Game {
         }
         if (bathroomPending) {
             throw new IllegalStateException("Resolve the bathroom choice before starting another task.");
+        }
+        if (task instanceof CodeTask codeTask && player.hasCompletedWork(codeTask.getAssignmentId())) {
+            throw new TaskBlockedException(codeTask.getName() + " is already completed and cannot be chosen again.");
         }
 
         boolean sleepsOvernight = task.isSleep() && hour >= NOON;

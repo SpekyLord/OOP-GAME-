@@ -1,19 +1,17 @@
 /*
- * CodeTask — coding assignments, Java multiple-choice puzzles, and practical coding tasks.
+ * CodeTask — beginner-friendly coding assignments, multiple-choice quizzes, and live Java coding tasks.
  *
- * Purpose:  Lets the player work on programming assignments by answering 3 multiple-choice
- *           questions plus 2 subject-matched practical coding tasks (5 items per run).
- *           Blocked when energy is 0 (enforced by Task.perform before apply runs).
+ * Purpose:  Lets the player work on 10 assignments across 4 subjects (3, 3, 2, 2).
+ *           Each assignment gives 3 multiple-choice questions and 2 practical coding tasks.
+ *           Blocked when energy is 0, AP is 0, or the assignment is already completed.
  * Rules:    Up to 2 wrong retries are allowed per item (3 attempts total).
  *           Failed retries do not count as a wrong answer or subtract stats until the
  *           final retry fails, so each item ends as either 1 right or 1 wrong.
- *           If all retries on an item fail, that item counts as 1 wrong answer (applying
- *           sanity/motivation loss, extra at night hour >= 18) and moves to the next item.
+ *           Practical tasks compile and run the player's Java code via JavaCodeRunner,
+ *           keeping their editor code across retries.
  *           Canceling ends the attempt with no work credit (Option A: clock still advances).
- *           Finishing with at least 1 right answer awards work credit once per assignmentId
- *           via Player.completeWork, plus per-right-answer rewards (and a clean-pass bonus).
- * Design:   Uses Asker for multiple-choice dialogs (and fallback practical choices in
- *           GameWindow) and optional TextAsker for typed hand-coded answers.
+ * Design:   Uses Asker for multiple-choice dialogs (and fallback options) and TextAsker
+ *           for the Mini Java IDE dialog in GameWindow.
  */
 
 import java.util.ArrayList;
@@ -21,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Random;
+import java.util.regex.Pattern;
 
 public class CodeTask extends Task {
 
@@ -33,23 +32,31 @@ public class CodeTask extends Task {
     }
 
     /**
-     * Optional bridge for typed hand-coded answers (returns null if canceled).
-     * When not supplied, CodeTask falls back to Asker code-completion choices.
+     * Optional bridge for the Mini Java IDE dialog (returns null if canceled).
+     * Receives the prompt and starter/previous code so edits persist across retries.
      */
     public interface TextAsker {
-        String askCode(String prompt);
+        String askCode(String prompt, String starterCode);
     }
 
     /**
-     * Stores one multiple-choice Java question, its answer choices, and the 0-based
-     * index of the correct option.
+     * Stores one multiple-choice Java question tagged with a subject ID.
      */
     public static class Puzzle {
+        private final String subjectId;
         private final String question;
         private final String[] options;
         private final int correctIndex;
 
         public Puzzle(String question, String[] options, int correctIndex) {
+            this("general", question, options, correctIndex);
+        }
+
+        public Puzzle(String subjectId, String question, String[] options, int correctIndex) {
+            this.subjectId = Objects.requireNonNull(subjectId, "subjectId");
+            if (this.subjectId.isBlank()) {
+                throw new IllegalArgumentException("subjectId must not be blank.");
+            }
             this.question = Objects.requireNonNull(question, "question");
             if (this.question.isBlank()) {
                 throw new IllegalArgumentException("question must not be blank.");
@@ -70,12 +77,15 @@ public class CodeTask extends Task {
             this.correctIndex = correctIndex;
         }
 
+        public String getSubjectId() {
+            return subjectId;
+        }
+
         public String getQuestion() {
             return question;
         }
 
         public String[] getOptions() {
-            // Return a copy so callers cannot mutate the puzzle's choices.
             return options.clone();
         }
 
@@ -85,20 +95,42 @@ public class CodeTask extends Task {
     }
 
     /**
-     * Stores one practical hand-coded task tied to a subject ID.
-     * Supports both typed Java input (via TextAsker) and 4 code choices (via Asker).
+     * Stores one beginner practical coding task that can be compiled and executed
+     * in the Mini Java IDE (or answered via fallback options when TextAsker is absent).
      */
     public static class PracticalTask {
         private final String subjectId;
         private final String prompt;
-        private final String[] acceptedAnswers;
+        private final String starterCode;
+        private final String expectedOutput;
+        private final String requiredKeyword;
         private final String[] fallbackOptions;
         private final int correctOptionIndex;
+
+        public static class CheckResult {
+            private final boolean passed;
+            private final String feedback;
+
+            public CheckResult(boolean passed, String feedback) {
+                this.passed = passed;
+                this.feedback = feedback == null ? "" : feedback;
+            }
+
+            public boolean isPassed() {
+                return passed;
+            }
+
+            public String getFeedback() {
+                return feedback;
+            }
+        }
 
         public PracticalTask(
                 String subjectId,
                 String prompt,
-                String[] acceptedAnswers,
+                String starterCode,
+                String expectedOutput,
+                String requiredKeyword,
                 String[] fallbackOptions,
                 int correctOptionIndex) {
             this.subjectId = Objects.requireNonNull(subjectId, "subjectId");
@@ -109,16 +141,9 @@ public class CodeTask extends Task {
             if (this.prompt.isBlank()) {
                 throw new IllegalArgumentException("prompt must not be blank.");
             }
-            Objects.requireNonNull(acceptedAnswers, "acceptedAnswers");
-            if (acceptedAnswers.length == 0) {
-                throw new IllegalArgumentException("At least one accepted answer is required.");
-            }
-            this.acceptedAnswers = acceptedAnswers.clone();
-            for (String ans : this.acceptedAnswers) {
-                if (ans == null || ans.isBlank()) {
-                    throw new IllegalArgumentException("Accepted answers must not be blank.");
-                }
-            }
+            this.starterCode = Objects.requireNonNull(starterCode, "starterCode");
+            this.expectedOutput = Objects.requireNonNull(expectedOutput, "expectedOutput");
+            this.requiredKeyword = requiredKeyword == null ? "" : requiredKeyword.trim();
             Objects.requireNonNull(fallbackOptions, "fallbackOptions");
             if (fallbackOptions.length < 2) {
                 throw new IllegalArgumentException("At least two fallback options are required.");
@@ -143,8 +168,16 @@ public class CodeTask extends Task {
             return prompt;
         }
 
-        public String[] getAcceptedAnswers() {
-            return acceptedAnswers.clone();
+        public String getStarterCode() {
+            return starterCode;
+        }
+
+        public String getExpectedOutput() {
+            return expectedOutput;
+        }
+
+        public String getRequiredKeyword() {
+            return requiredKeyword;
         }
 
         public String[] getFallbackOptions() {
@@ -156,26 +189,42 @@ public class CodeTask extends Task {
         }
 
         /**
-         * Checks typed user code against accepted answers while ignoring extra whitespace
-         * around spaces and punctuation.
+         * Compiles and runs userCode, checking required keyword usage and exact program output.
          */
-        public boolean matchesTypedAnswer(String userInput) {
-            if (userInput == null || userInput.isBlank()) {
-                return false;
+        public CheckResult checkCode(String userCode) {
+            if (userCode == null || userCode.isBlank()) {
+                return new CheckResult(false, "Your code editor is empty. Write some Java code first.");
             }
-            String cleanedInput = normalizeCode(userInput);
-            for (String expected : acceptedAnswers) {
-                if (cleanedInput.equals(normalizeCode(expected))) {
-                    return true;
-                }
+            if (!requiredKeyword.isEmpty() && !containsKeyword(userCode, requiredKeyword)) {
+                return new CheckResult(false, "Hint: your solution must use '" + requiredKeyword + "'.");
             }
-            return false;
+
+            JavaCodeRunner.RunResult result = JavaCodeRunner.run(userCode);
+            if (!result.isCompiled()) {
+                return new CheckResult(false, "Compile error:\n" + result.getErrorOutput());
+            }
+            if (result.isTimedOut()) {
+                return new CheckResult(false, result.getErrorOutput());
+            }
+            if (!result.isSuccess()) {
+                return new CheckResult(false, "Runtime error:\n" + result.getErrorOutput());
+            }
+
+            String actual = JavaCodeRunner.normalizeOutput(result.getStdout());
+            String expected = JavaCodeRunner.normalizeOutput(expectedOutput);
+            if (actual.equals(expected)) {
+                return new CheckResult(true, "Output matched!");
+            }
+            return new CheckResult(
+                    false,
+                    "Output did not match.\nExpected:\n" + expected
+                            + "\nGot:\n" + (actual.isEmpty() ? "(no output)" : actual)
+            );
         }
 
-        private static String normalizeCode(String code) {
-            String clean = code.trim().replaceAll("\\s+", " ");
-            clean = clean.replaceAll("\\s*([(){}\\[\\];,=+\\-*/<>!.:])\\s*", "$1");
-            return clean;
+        private static boolean containsKeyword(String code, String keyword) {
+            Pattern pattern = Pattern.compile("\\b" + Pattern.quote(keyword) + "\\b");
+            return pattern.matcher(code).find();
         }
     }
 
@@ -204,8 +253,7 @@ public class CodeTask extends Task {
     private final Random random;
 
     /**
-     * Primary constructor used by GameWindow for the Desk & Laptop assignments.
-     * Selects 3 multiple-choice questions and 2 subject-matched practical tasks.
+     * Primary constructor used by GameWindow when TextAsker is not supplied.
      */
     public CodeTask(String assignmentId, String name, int hours, Asker asker) {
         this(
@@ -214,7 +262,7 @@ public class CodeTask extends Task {
                 hours,
                 asker,
                 null,
-                DEFAULT_QUESTIONS,
+                getQuestionsForSubject(assignmentId),
                 MULTIPLE_CHOICE_COUNT,
                 getPracticalTasksForSubject(assignmentId),
                 PRACTICAL_COUNT,
@@ -223,7 +271,7 @@ public class CodeTask extends Task {
     }
 
     /**
-     * Hybrid constructor for UI integrations that provide a typed-code dialog via TextAsker.
+     * Hybrid constructor used by GameWindow to open the Mini Java IDE dialog via TextAsker.
      */
     public CodeTask(String assignmentId, String name, int hours, Asker asker, TextAsker textAsker) {
         this(
@@ -232,7 +280,7 @@ public class CodeTask extends Task {
                 hours,
                 asker,
                 textAsker,
-                DEFAULT_QUESTIONS,
+                getQuestionsForSubject(assignmentId),
                 MULTIPLE_CHOICE_COUNT,
                 getPracticalTasksForSubject(assignmentId),
                 PRACTICAL_COUNT,
@@ -307,16 +355,50 @@ public class CodeTask extends Task {
     }
 
     /**
-     * Returns practical coding tasks matching the given subject ID, or the full
-     * 32-task library if the subject ID has no dedicated entries.
+     * Maps assignment IDs (e.g., "cs101-a1") or subject IDs ("cs-101") to a subject key.
      */
-    public static List<PracticalTask> getPracticalTasksForSubject(String subjectId) {
-        if (subjectId == null || subjectId.isBlank()) {
+    public static String resolveSubjectId(String assignmentOrSubjectId) {
+        if (assignmentOrSubjectId == null) {
+            return "";
+        }
+        String lower = assignmentOrSubjectId.toLowerCase();
+        if (lower.startsWith("cs101") || lower.equals("cs-101")) {
+            return "cs-101";
+        }
+        if (lower.startsWith("cs102") || lower.equals("cs-102")) {
+            return "cs-102";
+        }
+        if (lower.startsWith("cs103") || lower.equals("cs-103")) {
+            return "cs-103";
+        }
+        if (lower.startsWith("cs104") || lower.equals("cs-104")) {
+            return "cs-104";
+        }
+        return "";
+    }
+
+    public static List<Puzzle> getQuestionsForSubject(String assignmentOrSubjectId) {
+        String subject = resolveSubjectId(assignmentOrSubjectId);
+        if (subject.isEmpty()) {
+            return DEFAULT_QUESTIONS;
+        }
+        List<Puzzle> matched = new ArrayList<>();
+        for (Puzzle puzzle : DEFAULT_QUESTIONS) {
+            if (puzzle.getSubjectId().equals(subject)) {
+                matched.add(puzzle);
+            }
+        }
+        return matched.isEmpty() ? DEFAULT_QUESTIONS : Collections.unmodifiableList(matched);
+    }
+
+    public static List<PracticalTask> getPracticalTasksForSubject(String assignmentOrSubjectId) {
+        String subject = resolveSubjectId(assignmentOrSubjectId);
+        if (subject.isEmpty()) {
             return DEFAULT_PRACTICALS;
         }
         List<PracticalTask> matched = new ArrayList<>();
         for (PracticalTask task : DEFAULT_PRACTICALS) {
-            if (task.getSubjectId().equals(subjectId)) {
+            if (task.getSubjectId().equals(subject)) {
                 matched.add(task);
             }
         }
@@ -363,7 +445,7 @@ public class CodeTask extends Task {
 
                 if (retries < MAX_RETRIES) {
                     retries++;
-                    feedback = buildRetryFeedback(retries);
+                    feedback = buildRetryFeedback(retries, "");
                 } else {
                     // Only the final failed attempt counts as 1 wrong answer and deducts stats.
                     wrongCount++;
@@ -380,21 +462,29 @@ public class CodeTask extends Task {
             }
         }
 
-        // Phase 2: Practical coding tasks (typed via TextAsker if present, else Asker choices)
+        // Phase 2: Practical coding tasks (Mini Java IDE via TextAsker, else fallback choices)
         for (PracticalTask practical : selectedPracticals) {
             int retries = 0;
+            String currentCode = practical.getStarterCode();
+
             while (true) {
                 String prompt = feedback
                         + getName() + " — Practical Coding (" + itemNumber + " of " + totalItems + ")\n\n"
-                        + practical.getPrompt();
+                        + practical.getPrompt()
+                        + "\nExpected output:\n" + practical.getExpectedOutput();
 
                 boolean solved;
+                String checkHint = "";
                 if (textAsker != null) {
-                    String typed = textAsker.askCode(prompt);
+                    String typed = textAsker.askCode(prompt, currentCode);
                     if (typed == null) {
                         return getName() + " canceled. No work credit earned.";
                     }
-                    solved = practical.matchesTypedAnswer(typed);
+                    // Keep the player's latest code in the editor across retries.
+                    currentCode = typed;
+                    PracticalTask.CheckResult check = practical.checkCode(typed);
+                    solved = check.isPassed();
+                    checkHint = check.getFeedback();
                 } else {
                     String[] options = practical.getFallbackOptions();
                     int choice = asker.ask(prompt, options);
@@ -406,7 +496,7 @@ public class CodeTask extends Task {
 
                 if (solved) {
                     correctCount++;
-                    feedback = "Correct! Code accepted (+" + RIGHT_SANITY_GAIN + " Sanity, +"
+                    feedback = "Correct! Code passed (+" + RIGHT_SANITY_GAIN + " Sanity, +"
                             + RIGHT_MOTIVATION_GAIN + " Motivation).\n\n";
                     itemNumber++;
                     break;
@@ -414,9 +504,8 @@ public class CodeTask extends Task {
 
                 if (retries < MAX_RETRIES) {
                     retries++;
-                    feedback = buildRetryFeedback(retries);
+                    feedback = buildRetryFeedback(retries, checkHint);
                 } else {
-                    // Only the final failed attempt counts as 1 wrong answer and deducts stats.
                     wrongCount++;
                     totalSanityLoss += sanityPenalty;
                     totalMotivationLoss += WRONG_MOTIVATION;
@@ -480,9 +569,11 @@ public class CodeTask extends Task {
         return null;
     }
 
-    private static String buildRetryFeedback(int retries) {
+    private static String buildRetryFeedback(int retries, String checkHint) {
         String tryText = (retries == MAX_RETRIES) ? "final try!" : "try again!";
-        return "Not quite — " + tryText + " (Retry " + retries + " of " + MAX_RETRIES + ")\n\n";
+        String hintLine = (checkHint == null || checkHint.isBlank()) ? "" : "\n" + checkHint;
+        return "Not quite — " + tryText + " (Retry " + retries + " of " + MAX_RETRIES + ")"
+                + hintLine + "\n\n";
     }
 
     private static String buildFailedItemFeedback(int sanityPenalty, boolean isNight) {
@@ -494,165 +585,163 @@ public class CodeTask extends Task {
     private static List<Puzzle> createQuestionPool() {
         List<Puzzle> pool = new ArrayList<>();
 
-        // --- 1. Basics, Types & Operators (1-10) ---
-        pool.add(new Puzzle(
-                "What is printed?\nint x = 7 / 2;\nSystem.out.println(x);",
-                new String[]{"3.5", "3", "4", "Compilation error"}, 1));
-        pool.add(new Puzzle(
-                "What value is stored in d?\ndouble d = 5 / 2;",
-                new String[]{"2.5", "2.0", "2", "3.0"}, 1));
-        pool.add(new Puzzle(
-                "Which primitive type holds a single 16-bit Unicode character?",
-                new String[]{"String", "byte", "char", "Character"}, 2));
-        pool.add(new Puzzle(
-                "What is the value of b?\nint a = 5;\nint b = a++;",
-                new String[]{"4", "5", "6", "Compilation error"}, 1));
-        pool.add(new Puzzle(
-                "What does System.out.println(10 % 3); print?",
-                new String[]{"0", "1", "3", "3.33"}, 1));
-        pool.add(new Puzzle(
-                "Which operator compares two int values for equality?",
-                new String[]{"=", "==", "===", ".equals()"}, 1));
-        pool.add(new Puzzle(
-                "What does (true && false || true) evaluate to?",
-                new String[]{"true", "false", "null", "Compilation error"}, 0));
-        pool.add(new Puzzle(
-                "Which line correctly declares an unchangeable constant in Java?",
-                new String[]{"const int MAX = 100;", "static int MAX = 100;", "final int MAX = 100;", "readonly int MAX = 100;"}, 2));
-        pool.add(new Puzzle(
-                "What is the default value of an uninitialized int instance field?",
-                new String[]{"null", "0", "-1", "Compilation error"}, 1));
-        pool.add(new Puzzle(
-                "What happens with: int n = 3.14; (without casting)?",
-                new String[]{"n becomes 3", "n becomes 4", "Runtime exception", "Compilation error"}, 3));
+        // --- Subject 1: cs-101 (Java Basics, 15 beginner questions) ---
+        pool.add(new Puzzle("cs-101",
+                "Which statement prints Hello to the console with a new line?",
+                new String[]{"print(\"Hello\");", "System.out.println(\"Hello\");", "echo(\"Hello\");", "Console.write(\"Hello\");"}, 1));
+        pool.add(new Puzzle("cs-101",
+                "Which data type stores whole numbers like 10 or -3?",
+                new String[]{"String", "double", "int", "boolean"}, 2));
+        pool.add(new Puzzle("cs-101",
+                "Which data type stores decimal numbers like 3.5?",
+                new String[]{"int", "double", "char", "boolean"}, 1));
+        pool.add(new Puzzle("cs-101",
+                "Which data type stores text inside double quotes like \"Java\"?",
+                new String[]{"char", "int", "String", "boolean"}, 2));
+        pool.add(new Puzzle("cs-101",
+                "Which data type can only be true or false?",
+                new String[]{"boolean", "int", "String", "double"}, 0));
+        pool.add(new Puzzle("cs-101",
+                "What symbol ends most Java statements?",
+                new String[]{":", ".", ";", ","}, 2));
+        pool.add(new Puzzle("cs-101",
+                "How do you write a single-line comment in Java?",
+                new String[]{"// comment", "# comment", "-- comment", "<!-- comment -->"}, 0));
+        pool.add(new Puzzle("cs-101",
+                "What is printed?\nint x = 4 + 6;\nSystem.out.println(x);",
+                new String[]{"46", "10", "4 + 6", "Error"}, 1));
+        pool.add(new Puzzle("cs-101",
+                "What is printed?\nSystem.out.println(\"Hi \" + \"Ana\");",
+                new String[]{"HiAna", "Hi Ana", "Hi + Ana", "Error"}, 1));
+        pool.add(new Puzzle("cs-101",
+                "What does 10 % 3 give in Java?",
+                new String[]{"3", "1", "0", "10"}, 1));
+        pool.add(new Puzzle("cs-101",
+                "Which operator checks if two int values are equal?",
+                new String[]{"=", "==", "!=", "<>"}, 1));
+        pool.add(new Puzzle("cs-101",
+                "What is the starting point method of a Java program?",
+                new String[]{"start()", "run()", "main(String[] args)", "begin()"}, 2));
+        pool.add(new Puzzle("cs-101",
+                "Which line creates an int variable named age set to 18?",
+                new String[]{"int age = 18;", "age = int 18;", "18 = int age;", "var int age = 18;"}, 0));
+        pool.add(new Puzzle("cs-101",
+                "What is printed?\nint a = 5;\na = a + 2;\nSystem.out.println(a);",
+                new String[]{"5", "2", "7", "52"}, 2));
+        pool.add(new Puzzle("cs-101",
+                "Which keyword makes a variable's value constant (cannot be changed)?",
+                new String[]{"const", "final", "fixed", "locked"}, 1));
 
-        // --- 2. Control Flow & Loops (11-20) ---
-        pool.add(new Puzzle(
-                "Which loop is guaranteed to execute its body at least once?",
-                new String[]{"for", "while", "do-while", "enhanced for"}, 2));
-        pool.add(new Puzzle(
-                "What does 'break;' do inside a for loop?",
-                new String[]{"Skips to next iteration", "Exits the innermost loop", "Restarts from 0", "Exits the program"}, 1));
-        pool.add(new Puzzle(
-                "What does 'continue;' do inside a while loop?",
-                new String[]{"Exits the loop", "Skips the rest of the current iteration", "Pauses execution", "Throws an exception"}, 1));
-        pool.add(new Puzzle(
-                "How many times does this loop run?\nfor (int i = 0; i < 4; i++) { }",
-                new String[]{"3", "4", "5", "Infinite"}, 1));
-        pool.add(new Puzzle(
-                "In a switch statement, what happens if a matching case omits 'break'?",
-                new String[]{"Compilation error", "Exits switch automatically", "Falls through to the next case", "Throws IllegalStateException"}, 2));
-        pool.add(new Puzzle(
-                "Which condition checks if hour is between 8 and 12 inclusive?",
-                new String[]{"8 <= hour <= 12", "hour >= 8 || hour <= 12", "hour >= 8 && hour <= 12", "hour > 8 && hour < 12"}, 2));
-        pool.add(new Puzzle(
-                "What is printed?\nint s = 0;\nfor (int i = 1; i <= 3; i++) s += i;\nSystem.out.println(s);",
-                new String[]{"3", "5", "6", "7"}, 2));
-        pool.add(new Puzzle(
-                "What does 'return;' do inside a void method?",
-                new String[]{"Returns 0", "Exits the method immediately", "Restarts the method", "Compilation error"}, 1));
-        pool.add(new Puzzle(
-                "Which ternary expression returns \"Day\" if h < 18 else \"Night\"?",
-                new String[]{"h < 18 : \"Day\" ? \"Night\"", "h < 18 ? \"Day\" : \"Night\"", "if h < 18 ? \"Day\" : \"Night\"", "h < 18 -> \"Day\" : \"Night\""}, 1));
-        pool.add(new Puzzle(
-                "What is printed?\nint x = 10;\nwhile (x < 5) { x++; }\nSystem.out.println(x);",
-                new String[]{"0", "5", "10", "11"}, 2));
+        // --- Subject 2: cs-102 (Control Flow & Loops, 15 beginner questions) ---
+        pool.add(new Puzzle("cs-102",
+                "Which keyword starts a conditional branch in Java?",
+                new String[]{"when", "if", "check", "case"}, 1));
+        pool.add(new Puzzle("cs-102",
+                "Which keyword runs when the 'if' condition is false?",
+                new String[]{"then", "other", "else", "skip"}, 2));
+        pool.add(new Puzzle("cs-102",
+                "What does '&&' mean in an if condition?",
+                new String[]{"OR", "AND", "NOT", "EQUALS"}, 1));
+        pool.add(new Puzzle("cs-102",
+                "What does '||' mean in an if condition?",
+                new String[]{"AND", "NOT", "OR", "DIVIDE"}, 2));
+        pool.add(new Puzzle("cs-102",
+                "What does '!true' evaluate to?",
+                new String[]{"true", "false", "0", "Error"}, 1));
+        pool.add(new Puzzle("cs-102",
+                "What is printed?\nint score = 80;\nif (score >= 75) {\n    System.out.println(\"Pass\");\n} else {\n    System.out.println(\"Fail\");\n}",
+                new String[]{"Pass", "Fail", "80", "Nothing"}, 0));
+        pool.add(new Puzzle("cs-102",
+                "Which loop is best when you already know how many times to repeat?",
+                new String[]{"if", "for", "switch", "try"}, 1));
+        pool.add(new Puzzle("cs-102",
+                "How many times does this loop print Hi?\nfor (int i = 0; i < 3; i++) {\n    System.out.println(\"Hi\");\n}",
+                new String[]{"2", "3", "4", "0"}, 1));
+        pool.add(new Puzzle("cs-102",
+                "What does i++ do in a loop?",
+                new String[]{"Subtracts 1 from i", "Adds 1 to i", "Doubles i", "Resets i to 0"}, 1));
+        pool.add(new Puzzle("cs-102",
+                "What does this loop print?\nfor (int i = 1; i <= 3; i++) {\n    System.out.print(i);\n}",
+                new String[]{"012", "123", "1234", "321"}, 1));
+        pool.add(new Puzzle("cs-102",
+                "When does a while loop stop running?",
+                new String[]{"After 10 loops", "When its condition becomes false", "When its condition becomes true", "Never"}, 1));
+        pool.add(new Puzzle("cs-102",
+                "Which loop always runs its body at least one time?",
+                new String[]{"for", "while", "do-while", "if"}, 2));
+        pool.add(new Puzzle("cs-102",
+                "What does 'break;' do inside a loop?",
+                new String[]{"Exits the loop right away", "Skips one print", "Restarts the program", "Adds 1 to the counter"}, 0));
+        pool.add(new Puzzle("cs-102",
+                "What does 'continue;' do inside a loop?",
+                new String[]{"Ends the whole program", "Exits the loop", "Jumps to the next loop round", "Pauses for 1 second"}, 2));
+        pool.add(new Puzzle("cs-102",
+                "What is printed?\nint x = 2;\nwhile (x <= 4) {\n    x = x + 2;\n}\nSystem.out.println(x);",
+                new String[]{"2", "4", "6", "8"}, 2));
 
-        // --- 3. Arrays & Strings (21-30) ---
-        pool.add(new Puzzle(
-                "What is printed?\nint[] a = {2, 4, 6};\nSystem.out.println(a.length);",
-                new String[]{"2", "3", "4", "6"}, 1));
-        pool.add(new Puzzle(
-                "How do you access the last element of a non-empty array arr?",
-                new String[]{"arr[arr.length]", "arr[arr.length - 1]", "arr.get(-1)", "arr[arr.size() - 1]"}, 1));
-        pool.add(new Puzzle(
-                "Which exception occurs if you read arr[arr.length]?",
-                new String[]{"NullPointerException", "IllegalArgumentException", "ArrayIndexOutOfBoundsException", "NoSuchElementException"}, 2));
-        pool.add(new Puzzle(
-                "How should you compare the text of two String objects a and b?",
-                new String[]{"a == b", "a.equals(b)", "a.compare(b)", "a === b"}, 1));
-        pool.add(new Puzzle(
-                "What does \"Java\".length() return?",
-                new String[]{"3", "4", "5", "Compilation error"}, 1));
-        pool.add(new Puzzle(
-                "What does \"Code\".charAt(1) return?",
-                new String[]{"'C'", "'o'", "'d'", "1"}, 1));
-        pool.add(new Puzzle(
-                "What is printed?\nString s = \"hi\";\ns.toUpperCase();\nSystem.out.println(s);",
-                new String[]{"\"HI\"", "\"hi\"", "\"Hi\"", "Compilation error"}, 1));
-        pool.add(new Puzzle(
-                "What does \"  lab  \".trim().isBlank() return?",
-                new String[]{"true", "false", "null", "0"}, 1));
-        pool.add(new Puzzle(
-                "Which enhanced for-loop iterates over every int in nums?",
-                new String[]{"for (int n in nums)", "for (int n : nums)", "foreach (n : nums)", "for (nums -> int n)"}, 1));
-        pool.add(new Puzzle(
-                "What is the default value of each element in new String[3]?",
-                new String[]{"\"\"", "\"0\"", "null", "Compilation error"}, 2));
+        // --- Subject 3: cs-103 (Methods & Arrays, 10 beginner questions) ---
+        pool.add(new Puzzle("cs-103",
+                "What does 'void' mean on a method like public void greet()?",
+                new String[]{"It returns an int", "It returns nothing", "It takes no parameters", "It runs forever"}, 1));
+        pool.add(new Puzzle("cs-103",
+                "Which keyword sends a value back from a method?",
+                new String[]{"send", "give", "return", "output"}, 2));
+        pool.add(new Puzzle("cs-103",
+                "What is printed?\nint[] nums = {10, 20, 30};\nSystem.out.println(nums[0]);",
+                new String[]{"10", "20", "30", "0"}, 0));
+        pool.add(new Puzzle("cs-103",
+                "What index is the VERY FIRST item in any Java array?",
+                new String[]{"1", "0", "-1", "length"}, 1));
+        pool.add(new Puzzle("cs-103",
+                "What does nums.length give for int[] nums = {5, 10, 15, 20};?",
+                new String[]{"3", "4", "20", "5"}, 1));
+        pool.add(new Puzzle("cs-103",
+                "What is printed?\nString word = \"Cat\";\nSystem.out.println(word.length());",
+                new String[]{"2", "3", "4", "Cat"}, 1));
+        pool.add(new Puzzle("cs-103",
+                "How do you compare the text of two Strings a and b?",
+                new String[]{"a == b", "a.equals(b)", "a = b", "a.same(b)"}, 1));
+        pool.add(new Puzzle("cs-103",
+                "What happens if you access arr[arr.length]?",
+                new String[]{"Prints the last item", "Prints 0", "ArrayIndexOutOfBoundsException", "Compiles faster"}, 2));
+        pool.add(new Puzzle("cs-103",
+                "What does \"hi\".toUpperCase() return?",
+                new String[]{"\"hi\"", "\"Hi\"", "\"HI\"", "\"hI\""}, 2));
+        pool.add(new Puzzle("cs-103",
+                "If static int doubleIt(int n) returns n * 2, what is doubleIt(6)?",
+                new String[]{"6", "8", "12", "3"}, 2));
 
-        // --- 4. OOP, Inheritance & Polymorphism (31-40) ---
-        pool.add(new Puzzle(
-                "Which keyword prevents a subclass from overriding a method?\npublic ____ void perform() { }",
-                new String[]{"static", "final", "abstract", "private"}, 1));
-        pool.add(new Puzzle(
+        // --- Subject 4: cs-104 (Intro to OOP, 10 beginner questions) ---
+        pool.add(new Puzzle("cs-104",
+                "In OOP, a class is like a blueprint, and an object is...",
+                new String[]{"A comment", "A thing built from that blueprint", "A loop", "A semicolon"}, 1));
+        pool.add(new Puzzle("cs-104",
+                "Which keyword creates a new object from a class?",
+                new String[]{"make", "create", "new", "build"}, 2));
+        pool.add(new Puzzle("cs-104",
+                "What is a constructor in Java?",
+                new String[]{"A special method that sets up a new object", "A loop that prints numbers", "A type of array", "An error message"}, 0));
+        pool.add(new Puzzle("cs-104",
+                "Inside a constructor, what does 'this.name = name;' do?",
+                new String[]{"Deletes name", "Saves the parameter into the object's field", "Creates a new class", "Prints name"}, 1));
+        pool.add(new Puzzle("cs-104",
+                "Why do we mark fields 'private' in a class?",
+                new String[]{"So the code runs twice as fast", "To hide and protect data (encapsulation)", "So main() cannot run", "To turn ints into Strings"}, 1));
+        pool.add(new Puzzle("cs-104",
+                "What is a getter method (like getAge()) used for?",
+                new String[]{"Deleting a field", "Reading a private field safely", "Creating a loop", "Stopping the program"}, 1));
+        pool.add(new Puzzle("cs-104",
+                "Which keyword lets Dog inherit from Animal?",
+                new String[]{"implements", "extends", "inherits", "uses"}, 1));
+        pool.add(new Puzzle("cs-104",
                 "Which keyword calls the parent class constructor?",
-                new String[]{"this(...)", "parent(...)", "super(...)", "base(...)"}, 2));
-        pool.add(new Puzzle(
-                "Can you instantiate an abstract class Task directly with new Task(...)?",
-                new String[]{"Yes, always", "Yes, if it has fields", "No, abstract classes cannot be instantiated", "Only inside main()"}, 2));
-        pool.add(new Puzzle(
-                "Making stats 'private' in Player primarily demonstrates which OOP principle?",
-                new String[]{"Polymorphism", "Encapsulation", "Overloading", "Recursion"}, 1));
-        pool.add(new Puzzle(
-                "What does the @Override annotation verify at compile time?",
-                new String[]{"The method runs faster", "The method matches a parent or interface method", "The method is private", "The method catches exceptions"}, 1));
-        pool.add(new Puzzle(
-                "Which OOP feature lets Game.run(Task t) run CodeTask, SleepTask, or SocialTask?",
-                new String[]{"Polymorphism", "Recursion", "Serialization", "Static binding"}, 0));
-        pool.add(new Puzzle(
-                "How many direct superclasses can a Java class extend?",
-                new String[]{"0", "1", "2", "Unlimited"}, 1));
-        pool.add(new Puzzle(
-                "How many interfaces can a single Java class implement?",
-                new String[]{"At most 1", "At most 2", "As many as needed", "None if extending a class"}, 2));
-        pool.add(new Puzzle(
-                "What defines method overloading in Java?",
-                new String[]{"Same signature in a subclass", "Same method name with different parameter lists", "Making a method static", "Hiding a private field"}, 1));
-        pool.add(new Puzzle(
-                "In a constructor, what does this.name = name; do?",
-                new String[]{"Calls the parent constructor", "Assigns the parameter to the instance field", "Creates a static variable", "Causes infinite recursion"}, 1));
-
-        // --- 5. Collections, Exceptions & Swing/Java 17 (41-50) ---
-        pool.add(new Puzzle(
-                "What does HashSet.add(id) return if 'id' is already in the set?",
-                new String[]{"true", "false", "null", "Throws an exception"}, 1));
-        pool.add(new Puzzle(
-                "Which Map implementation is specialized for enum keys like Stat?",
-                new String[]{"HashMap", "TreeMap", "EnumMap", "LinkedHashMap"}, 2));
-        pool.add(new Puzzle(
-                "Which collection preserves insertion order and allows duplicates?",
-                new String[]{"HashSet", "ArrayList", "EnumMap", "HashMap"}, 1));
-        pool.add(new Puzzle(
-                "If TaskBlockedException extends Exception, what kind of exception is it?",
-                new String[]{"Checked exception", "Unchecked runtime exception", "Error", "Syntax error"}, 0));
-        pool.add(new Puzzle(
-                "Which block always executes after try/catch (unless the JVM exits)?",
-                new String[]{"always", "finally", "ensure", "after"}, 1));
-        pool.add(new Puzzle(
-                "What does List.copyOf(list) return?",
-                new String[]{"A mutable ArrayList", "An unmodifiable copy of the list", "A sorted TreeSet", "Null if empty"}, 1));
-        pool.add(new Puzzle(
-                "What happens when calling Objects.requireNonNull(null, \"asker\")?",
-                new String[]{"Returns an empty object", "Throws IllegalArgumentException", "Throws NullPointerException", "Logs a warning and continues"}, 2));
-        pool.add(new Puzzle(
-                "In Java 17, what does 'public record Puzzle(String q, int ans) {}' generate?",
-                new String[]{"Mutable setters", "Constructor, accessors, equals, hashCode, and toString", "A Swing dialog", "An abstract superclass"}, 1));
-        pool.add(new Puzzle(
-                "What is a @FunctionalInterface?",
-                new String[]{"An interface with no methods", "An interface with exactly one abstract method", "A class with static methods only", "Any class with a main method"}, 1));
-        pool.add(new Puzzle(
-                "Which exception is thrown when invoking a method on a null reference?",
-                new String[]{"IllegalStateException", "NullPointerException", "ClassCastException", "ArithmeticException"}, 1));
+                new String[]{"this()", "parent()", "super()", "base()"}, 2));
+        pool.add(new Puzzle("cs-104",
+                "What does @Override above a method show?",
+                new String[]{"The method replaces a method from the parent class", "The method cannot be called", "The method is private", "The method is a variable"}, 0));
+        pool.add(new Puzzle("cs-104",
+                "Which concept lets one Task variable hold a SleepTask or CodeTask?",
+                new String[]{"Polymorphism", "Recursion", "Syntax error", "Looping"}, 0));
 
         return Collections.unmodifiableList(pool);
     }
@@ -660,205 +749,658 @@ public class CodeTask extends Task {
     private static List<PracticalTask> createPracticalPool() {
         List<PracticalTask> pool = new ArrayList<>();
 
-        // --- Subject 1: oop-lab-1 (OOP Fundamentals, 8 tasks) ---
+        // --- Subject 1: cs-101 (Java Basics, 8 beginner tasks) ---
         pool.add(new PracticalTask(
-                "oop-lab-1",
-                "Write a private int field named health for a Player class.",
-                new String[]{"private int health;"},
-                new String[]{"public int health;", "private int health;", "int private health;", "private health int;"},
-                1));
-        pool.add(new PracticalTask(
-                "oop-lab-1",
-                "Inside constructor Task(String name), assign parameter name to the instance field name.",
-                new String[]{"this.name = name;"},
-                new String[]{"name = name;", "this.name = name;", "super.name = name;", "this = name;"},
-                1));
-        pool.add(new PracticalTask(
-                "oop-lab-1",
-                "Complete the getter method:\npublic int getEnergy() { /* write return statement */ }",
-                new String[]{"return energy;", "return this.energy;"},
-                new String[]{"return int energy;", "energy;", "return energy;", "System.out.println(energy);"},
-                2));
-        pool.add(new PracticalTask(
-                "oop-lab-1",
-                "Create a new Player object and store it in a variable named player.",
-                new String[]{"Player player = new Player();"},
-                new String[]{"Player player = new Player();", "Player player = Player();", "new Player() = player;", "Player = new player();"},
+                "cs-101",
+                "Print exactly: Hello, Java!",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        // TODO: print Hello, Java!\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "Hello, Java!",
+                "",
+                new String[]{
+                        "System.out.println(\"Hello, Java!\");",
+                        "System.out.print(\"Hello Java\");",
+                        "print(\"Hello, Java!\");",
+                        "System.out.println(Hello, Java!);"
+                },
                 0));
         pool.add(new PracticalTask(
-                "oop-lab-1",
-                "Write a one-line if statement that clamps value to 0 when value is less than 0.",
-                new String[]{"if (value < 0) value = 0;", "if (value < 0) { value = 0; }"},
-                new String[]{"if (value <= 0) value == 0;", "if (value < 0) value = 0;", "while (value < 0) value = 0;", "if value < 0 then value = 0;"},
+                "cs-101",
+                "Add variables a and b, then print the sum.",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        int a = 5;\n"
+                        + "        int b = 3;\n"
+                        + "        // TODO: print a + b\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "8",
+                "",
+                new String[]{
+                        "System.out.println(a - b);",
+                        "System.out.println(a + b);",
+                        "System.out.println(\"a + b\");",
+                        "int sum = a + b;"
+                },
                 1));
         pool.add(new PracticalTask(
-                "oop-lab-1",
-                "Declare a private class constant MAX_STAT of type int set to 100.",
-                new String[]{"private static final int MAX_STAT = 100;", "static final private int MAX_STAT = 100;"},
-                new String[]{"private const int MAX_STAT = 100;", "private final int MAX_STAT == 100;", "public static int MAX_STAT = 100;", "private static final int MAX_STAT = 100;"},
-                3));
+                "cs-101",
+                "Print a greeting using the variable name so it outputs: Hi, Ana",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        String name = \"Ana\";\n"
+                        + "        // TODO: print \"Hi, \" + name\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "Hi, Ana",
+                "",
+                new String[]{
+                        "System.out.println(\"Hi, name\");",
+                        "System.out.println(\"Hi \" + name);",
+                        "System.out.println(\"Hi, \" + name);",
+                        "System.out.println(name);"
+                },
+                2));
         pool.add(new PracticalTask(
-                "oop-lab-1",
-                "Write the if header that checks if String id has the same text as String otherId.",
-                new String[]{"if (id.equals(otherId))", "if (otherId.equals(id))"},
-                new String[]{"if (id == otherId)", "if (id.equals(otherId))", "if (id = otherId)", "if (id.compare(otherId))"},
+                "cs-101",
+                "Multiply x and y and print the result.",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        int x = 4;\n"
+                        + "        int y = 6;\n"
+                        + "        // TODO: print x * y\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "24",
+                "",
+                new String[]{
+                        "System.out.println(x + y);",
+                        "System.out.println(x * y);",
+                        "System.out.println(x / y);",
+                        "System.out.println(\"24\");"
+                },
                 1));
         pool.add(new PracticalTask(
-                "oop-lab-1",
-                "Write the standard for-loop header to visit every index i in int[] nums.",
-                new String[]{"for (int i = 0; i < nums.length; i++)", "for (int i = 0; i < nums.length; ++i)"},
-                new String[]{"for (int i = 0; i <= nums.length; i++)", "for (int i = 1; i < nums.length; i++)", "for (int i = 0; i < nums.length; i++)", "for (int i = 0; i < nums.size(); i++)"},
+                "cs-101",
+                "Print Line 1 on the first line and Line 2 on the second line.",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        // TODO: print Line 1 and Line 2 on separate lines\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "Line 1\nLine 2",
+                "",
+                new String[]{
+                        "System.out.println(\"Line 1\"); System.out.println(\"Line 2\");",
+                        "System.out.print(\"Line 1 Line 2\");",
+                        "System.out.println(\"Line 1, Line 2\");",
+                        "System.out.println(\"Line 1\");"
+                },
+                0));
+        pool.add(new PracticalTask(
+                "cs-101",
+                "Print the remainder when 10 is divided by 3 (using %).",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        // TODO: print 10 % 3\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "1",
+                "",
+                new String[]{
+                        "System.out.println(10 / 3);",
+                        "System.out.println(10 % 3);",
+                        "System.out.println(10 * 3);",
+                        "System.out.println(3 % 10);"
+                },
+                1));
+        pool.add(new PracticalTask(
+                "cs-101",
+                "Declare a double named price with value 9.5, then print it.",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        // TODO: declare double price = 9.5; and print it\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "9.5",
+                "double",
+                new String[]{
+                        "int price = 9.5; System.out.println(price);",
+                        "double price = 9.5; System.out.println(price);",
+                        "String price = 9.5; System.out.println(price);",
+                        "double price = \"9.5\"; System.out.println(price);"
+                },
+                1));
+        pool.add(new PracticalTask(
+                "cs-101",
+                "Increase age by 2 and print the updated value.",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        int age = 18;\n"
+                        + "        // TODO: add 2 to age and print age\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "20",
+                "",
+                new String[]{
+                        "age = age + 1; System.out.println(age);",
+                        "age = age - 2; System.out.println(age);",
+                        "age = age + 2; System.out.println(age);",
+                        "System.out.println(\"age + 2\");"
+                },
                 2));
 
-        // --- Subject 2: oop-lab-2 (Inheritance & Polymorphism, 8 tasks) ---
+        // --- Subject 2: cs-102 (Control Flow & Loops, 8 beginner tasks) ---
         pool.add(new PracticalTask(
-                "oop-lab-2",
-                "Write the class header so public class SleepTask inherits from Task.",
-                new String[]{"public class SleepTask extends Task"},
-                new String[]{"public class SleepTask implements Task", "public class SleepTask extends Task", "public class Task extends SleepTask", "public class SleepTask inherits Task"},
-                1));
-        pool.add(new PracticalTask(
-                "oop-lab-2",
-                "Inside CodeTask's constructor, call Task's constructor with name, hours, and true.",
-                new String[]{"super(name, hours, true);"},
-                new String[]{"this(name, hours, true);", "Task(name, hours, true);", "super(name, hours, true);", "parent(name, hours, true);"},
-                2));
-        pool.add(new PracticalTask(
-                "oop-lab-2",
-                "Write the abstract method declaration in Task named apply returning String with parameters (Player player, int hourNow).",
-                new String[]{"protected abstract String apply(Player player, int hourNow);", "public abstract String apply(Player player, int hourNow);"},
-                new String[]{"protected abstract String apply(Player player, int hourNow);", "protected void apply(Player player, int hourNow);", "protected abstract apply(Player player, int hourNow);", "abstract String apply(Player player, int hourNow) { }"},
+                "cs-102",
+                "Write a simple for loop that prints numbers 1 to 5 (one per line).",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        // TODO: write a for loop from 1 to 5\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "1\n2\n3\n4\n5",
+                "for",
+                new String[]{
+                        "for (int i = 1; i <= 5; i++) { System.out.println(i); }",
+                        "for (int i = 0; i < 5; i++) { System.out.println(i); }",
+                        "for (int i = 1; i < 5; i++) { System.out.println(i); }",
+                        "for (int i = 5; i >= 1; i--) { System.out.println(i); }"
+                },
                 0));
         pool.add(new PracticalTask(
-                "oop-lab-2",
-                "Write the annotation placed above apply(...) to verify it overrides Task.apply.",
-                new String[]{"@Override"},
-                new String[]{"@Overload", "@Implements", "@Override", "@Super"},
+                "cs-102",
+                "Use a for loop to print Hello 3 times (one per line).",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        // TODO: print \"Hello\" 3 times using a for loop\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "Hello\nHello\nHello",
+                "for",
+                new String[]{
+                        "for (int i = 0; i <= 3; i++) { System.out.println(\"Hello\"); }",
+                        "for (int i = 0; i < 3; i++) { System.out.println(\"Hello\"); }",
+                        "for (int i = 1; i < 3; i++) { System.out.println(\"Hello\"); }",
+                        "System.out.println(\"Hello\");"
+                },
+                1));
+        pool.add(new PracticalTask(
+                "cs-102",
+                "Use a for loop to print even numbers 2, 4, 6, 8 (one per line).",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        // TODO: print 2, 4, 6, 8 using a for loop\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "2\n4\n6\n8",
+                "for",
+                new String[]{
+                        "for (int i = 2; i < 8; i += 2) { System.out.println(i); }",
+                        "for (int i = 1; i <= 8; i++) { System.out.println(i); }",
+                        "for (int i = 2; i <= 8; i += 2) { System.out.println(i); }",
+                        "for (int i = 2; i <= 8; i++) { System.out.println(i); }"
+                },
                 2));
         pool.add(new PracticalTask(
-                "oop-lab-2",
-                "Write the method header for getName() returning String so subclasses cannot override it.",
-                new String[]{"public final String getName()", "final public String getName()"},
-                new String[]{"public static String getName()", "public abstract String getName()", "public private String getName()", "public final String getName()"},
-                3));
+                "cs-102",
+                "Use a for loop to count down from 3 to 1 (one per line).",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        // TODO: count down 3, 2, 1\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "3\n2\n1",
+                "for",
+                new String[]{
+                        "for (int i = 3; i >= 1; i--) { System.out.println(i); }",
+                        "for (int i = 3; i > 1; i--) { System.out.println(i); }",
+                        "for (int i = 1; i <= 3; i++) { System.out.println(i); }",
+                        "for (int i = 3; i >= 0; i--) { System.out.println(i); }"
+                },
+                0));
         pool.add(new PracticalTask(
-                "oop-lab-2",
-                "Write the class header so public class QuizBox implements CodeTask.Asker.",
-                new String[]{"public class QuizBox implements CodeTask.Asker"},
-                new String[]{"public class QuizBox extends CodeTask.Asker", "public class QuizBox implements CodeTask.Asker", "public class QuizBox uses CodeTask.Asker", "public interface QuizBox implements CodeTask.Asker"},
+                "cs-102",
+                "Use a while loop to print 1, 2, 3 (one per line).",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        int i = 1;\n"
+                        + "        // TODO: write a while loop while i <= 3\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "1\n2\n3",
+                "while",
+                new String[]{
+                        "while (i < 3) { System.out.println(i); i++; }",
+                        "while (i <= 3) { System.out.println(i); i++; }",
+                        "while (i <= 3) { i++; }",
+                        "if (i <= 3) { System.out.println(i); }"
+                },
                 1));
         pool.add(new PracticalTask(
-                "oop-lab-2",
-                "Declare a polymorphic Task variable named action holding a new SleepTask().",
-                new String[]{"Task action = new SleepTask();"},
-                new String[]{"SleepTask action = new Task();", "Task action = new SleepTask();", "Task action = SleepTask();", "Object action = new Task();"},
+                "cs-102",
+                "Write an if/else that prints Pass if score >= 60, otherwise Fail.",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        int score = 75;\n"
+                        + "        // TODO: check if score >= 60\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "Pass",
+                "if",
+                new String[]{
+                        "if (score < 60) { System.out.println(\"Pass\"); } else { System.out.println(\"Fail\"); }",
+                        "if (score >= 60) { System.out.println(\"Pass\"); } else { System.out.println(\"Fail\"); }",
+                        "if (score == 60) { System.out.println(\"Pass\"); } else { System.out.println(\"Fail\"); }",
+                        "System.out.println(score);"
+                },
                 1));
         pool.add(new PracticalTask(
-                "oop-lab-2",
-                "Write the Java 17 pattern-matching if header checking if task is a CodeTask named codeTask.",
-                new String[]{"if (task instanceof CodeTask codeTask)"},
-                new String[]{"if (task extends CodeTask codeTask)", "if (task == CodeTask codeTask)", "if (task instanceof CodeTask codeTask)", "if (CodeTask instanceof task)"},
+                "cs-102",
+                "Write an if/else that prints Even if n % 2 == 0, otherwise Odd.",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        int n = 4;\n"
+                        + "        // TODO: print Even or Odd using if/else\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "Even",
+                "if",
+                new String[]{
+                        "if (n % 2 == 1) { System.out.println(\"Even\"); } else { System.out.println(\"Odd\"); }",
+                        "if (n / 2 == 0) { System.out.println(\"Even\"); } else { System.out.println(\"Odd\"); }",
+                        "if (n % 2 == 0) { System.out.println(\"Even\"); } else { System.out.println(\"Odd\"); }",
+                        "System.out.println(n % 2);"
+                },
+                2));
+        pool.add(new PracticalTask(
+                "cs-102",
+                "Use a for loop to add numbers 1 through 4 into sum, then print sum.",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        int sum = 0;\n"
+                        + "        // TODO: loop i from 1 to 4 and add i to sum, then print sum\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "10",
+                "for",
+                new String[]{
+                        "for (int i = 1; i <= 4; i++) { sum += i; } System.out.println(sum);",
+                        "for (int i = 1; i < 4; i++) { sum += i; } System.out.println(sum);",
+                        "for (int i = 1; i <= 4; i++) { sum = i; } System.out.println(sum);",
+                        "System.out.println(1 + 2 + 3);"
+                },
+                0));
+
+        // --- Subject 3: cs-103 (Methods & Arrays, 8 beginner tasks) ---
+        pool.add(new PracticalTask(
+                "cs-103",
+                "Print the FIRST item in the nums array.",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        int[] nums = {10, 20, 30};\n"
+                        + "        // TODO: print the first element of nums\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "10",
+                "",
+                new String[]{
+                        "System.out.println(nums[1]);",
+                        "System.out.println(nums[0]);",
+                        "System.out.println(nums[3]);",
+                        "System.out.println(nums.length);"
+                },
+                1));
+        pool.add(new PracticalTask(
+                "cs-103",
+                "Print how many items are inside the nums array (its length).",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        int[] nums = {5, 10, 15, 20};\n"
+                        + "        // TODO: print nums.length\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "4",
+                "",
+                new String[]{
+                        "System.out.println(nums.size());",
+                        "System.out.println(nums.length());",
+                        "System.out.println(nums.length);",
+                        "System.out.println(nums[3]);"
+                },
+                2));
+        pool.add(new PracticalTask(
+                "cs-103",
+                "Use a for loop to print every number in nums (one per line).",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        int[] nums = {2, 4, 6};\n"
+                        + "        // TODO: loop through nums and print each item\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "2\n4\n6",
+                "for",
+                new String[]{
+                        "for (int i = 0; i < nums.length; i++) { System.out.println(nums[i]); }",
+                        "for (int i = 1; i < nums.length; i++) { System.out.println(nums[i]); }",
+                        "for (int i = 0; i <= nums.length; i++) { System.out.println(nums[i]); }",
+                        "System.out.println(nums);"
+                },
+                0));
+        pool.add(new PracticalTask(
+                "cs-103",
+                "Use a for loop to add all values in nums and print the total.",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        int[] nums = {1, 2, 3};\n"
+                        + "        int sum = 0;\n"
+                        + "        // TODO: add every element of nums into sum, then print sum\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "6",
+                "for",
+                new String[]{
+                        "for (int i = 0; i < nums.length; i++) { sum += i; } System.out.println(sum);",
+                        "for (int i = 0; i < nums.length; i++) { sum += nums[i]; } System.out.println(sum);",
+                        "for (int i = 1; i < nums.length; i++) { sum += nums[i]; } System.out.println(sum);",
+                        "System.out.println(nums[0]);"
+                },
+                1));
+        pool.add(new PracticalTask(
+                "cs-103",
+                "Print the length of the String word.",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        String word = \"Java\";\n"
+                        + "        // TODO: print word.length()\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "4",
+                "",
+                new String[]{
+                        "System.out.println(word.length);",
+                        "System.out.println(word.size());",
+                        "System.out.println(word.length());",
+                        "System.out.println(word);"
+                },
+                2));
+        pool.add(new PracticalTask(
+                "cs-103",
+                "Print the String word in all UPPERCASE letters.",
+                "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        String word = \"hello\";\n"
+                        + "        // TODO: print word.toUpperCase()\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "HELLO",
+                "",
+                new String[]{
+                        "System.out.println(word.toUpperCase());",
+                        "word.toUpperCase(); System.out.println(word);",
+                        "System.out.println(word.upper());",
+                        "System.out.println(word.toLowerCase());"
+                },
+                0));
+        pool.add(new PracticalTask(
+                "cs-103",
+                "Complete the add method so it returns a + b.",
+                "public class Solution {\n"
+                        + "    static int add(int a, int b) {\n"
+                        + "        // TODO: return a + b\n"
+                        + "        return 0;\n"
+                        + "    }\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        System.out.println(add(3, 4));\n"
+                        + "    }\n"
+                        + "}",
+                "7",
+                "return",
+                new String[]{
+                        "return a - b;",
+                        "return a + b;",
+                        "System.out.println(a + b);",
+                        "return 0;"
+                },
+                1));
+        pool.add(new PracticalTask(
+                "cs-103",
+                "Complete doubleNum(int n) so it returns n * 2.",
+                "public class Solution {\n"
+                        + "    static int doubleNum(int n) {\n"
+                        + "        // TODO: return n * 2\n"
+                        + "        return 0;\n"
+                        + "    }\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        System.out.println(doubleNum(5));\n"
+                        + "    }\n"
+                        + "}",
+                "10",
+                "return",
+                new String[]{
+                        "return n + 2;",
+                        "return n / 2;",
+                        "return n * 2;",
+                        "return n;"
+                },
                 2));
 
-        // --- Subject 3: oop-lab-3 (Exception Handling, 8 tasks) ---
+        // --- Subject 4: cs-104 (Intro to OOP, 8 beginner tasks) ---
         pool.add(new PracticalTask(
-                "oop-lab-3",
-                "Write the class header so public class TaskBlockedException is a checked exception.",
-                new String[]{"public class TaskBlockedException extends Exception"},
-                new String[]{"public class TaskBlockedException extends Exception", "public class TaskBlockedException implements Exception", "public class TaskBlockedException extends Error", "public class TaskBlockedException throws Exception"},
+                "cs-104",
+                "Create a new Dog object and call its bark() method.",
+                "class Dog {\n"
+                        + "    void bark() { System.out.println(\"Woof!\"); }\n"
+                        + "}\n"
+                        + "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        // TODO: create a Dog and call bark()\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "Woof!",
+                "new",
+                new String[]{
+                        "Dog d = new Dog(); d.bark();",
+                        "Dog d = Dog(); d.bark();",
+                        "Dog.bark();",
+                        "Dog d = new Dog();"
+                },
                 0));
         pool.add(new PracticalTask(
-                "oop-lab-3",
-                "Inside TaskBlockedException(String message), pass message to Exception's constructor.",
-                new String[]{"super(message);"},
-                new String[]{"this(message);", "throw message;", "super(message);", "Exception(message);"},
-                2));
-        pool.add(new PracticalTask(
-                "oop-lab-3",
-                "Write the method header for run(Task task) returning String that declares TaskBlockedException.",
-                new String[]{"public String run(Task task) throws TaskBlockedException"},
-                new String[]{"public String run(Task task) throw TaskBlockedException", "public String run(Task task) throws TaskBlockedException", "public throws TaskBlockedException String run(Task task)", "public String run(Task task) catch TaskBlockedException"},
+                "cs-104",
+                "Create a Student object, set its name to \"Sam\", and print its name.",
+                "class Student {\n"
+                        + "    String name;\n"
+                        + "}\n"
+                        + "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        // TODO: create a Student, set name = \"Sam\", and print it\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "Sam",
+                "new",
+                new String[]{
+                        "Student s = new Student(); s.name = \"Sam\";",
+                        "Student s = new Student(); s.name = \"Sam\"; System.out.println(s.name);",
+                        "Student.name = \"Sam\"; System.out.println(Student.name);",
+                        "Student s = Student(); s.name = \"Sam\"; System.out.println(s.name);"
+                },
                 1));
         pool.add(new PracticalTask(
-                "oop-lab-3",
-                "Write the statement that throws a new TaskBlockedException with message \"No energy\".",
-                new String[]{"throw new TaskBlockedException(\"No energy\");"},
-                new String[]{"throws new TaskBlockedException(\"No energy\");", "throw TaskBlockedException(\"No energy\");", "return new TaskBlockedException(\"No energy\");", "throw new TaskBlockedException(\"No energy\");"},
-                3));
+                "cs-104",
+                "Fix the Book constructor so it saves parameter title into this.title.",
+                "class Book {\n"
+                        + "    String title;\n"
+                        + "    Book(String title) {\n"
+                        + "        // TODO: assign parameter title to this.title\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}\n"
+                        + "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        System.out.println(new Book(\"Java\").title);\n"
+                        + "    }\n"
+                        + "}",
+                "Java",
+                "this",
+                new String[]{
+                        "title = title;",
+                        "title = this.title;",
+                        "this.title = title;",
+                        "this = title;"
+                },
+                2));
         pool.add(new PracticalTask(
-                "oop-lab-3",
-                "Write the statement that throws an IllegalArgumentException with message \"ID required\".",
-                new String[]{"throw new IllegalArgumentException(\"ID required\");"},
-                new String[]{"throw new IllegalArgumentException(\"ID required\");", "throws new IllegalArgumentException(\"ID required\");", "throw IllegalArgumentException(\"ID required\");", "catch (IllegalArgumentException \"ID required\");"},
+                "cs-104",
+                "Complete the getter getHp() so it returns the private hp field.",
+                "class Hero {\n"
+                        + "    private int hp = 50;\n"
+                        + "    int getHp() {\n"
+                        + "        // TODO: return hp\n"
+                        + "        return 0;\n"
+                        + "    }\n"
+                        + "}\n"
+                        + "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        System.out.println(new Hero().getHp());\n"
+                        + "    }\n"
+                        + "}",
+                "50",
+                "return",
+                new String[]{
+                        "return hp;",
+                        "return 0;",
+                        "hp = 50;",
+                        "System.out.println(hp);"
+                },
                 0));
         pool.add(new PracticalTask(
-                "oop-lab-3",
-                "Write the catch header that catches a TaskBlockedException in variable e.",
-                new String[]{"catch (TaskBlockedException e)"},
-                new String[]{"catch e (TaskBlockedException)", "catch (TaskBlockedException e)", "throws (TaskBlockedException e)", "except (TaskBlockedException e)"},
+                "cs-104",
+                "Complete setScore(int s) so it updates score to s.",
+                "class GameScore {\n"
+                        + "    int score = 0;\n"
+                        + "    void setScore(int s) {\n"
+                        + "        // TODO: set score to s\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}\n"
+                        + "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        GameScore g = new GameScore();\n"
+                        + "        g.setScore(90);\n"
+                        + "        System.out.println(g.score);\n"
+                        + "    }\n"
+                        + "}",
+                "90",
+                "",
+                new String[]{
+                        "s = score;",
+                        "score = s;",
+                        "int score = s;",
+                        "score = 0;"
+                },
                 1));
         pool.add(new PracticalTask(
-                "oop-lab-3",
-                "Write the if header checking whether String id is null or blank.",
-                new String[]{"if (id == null || id.isBlank())"},
-                new String[]{"if (id.isBlank() || id == null)", "if (id == null && id.isBlank())", "if (id == null || id.isBlank())", "if (id != null || id.isBlank())"},
+                "cs-104",
+                "Inside Cat's constructor, call the parent constructor with \"Cat\".",
+                "class Pet {\n"
+                        + "    String kind;\n"
+                        + "    Pet(String kind) { this.kind = kind; }\n"
+                        + "}\n"
+                        + "class Cat extends Pet {\n"
+                        + "    Cat() {\n"
+                        + "        // TODO: call super(\"Cat\")\n"
+                        + "        super(\"\");\n"
+                        + "    }\n"
+                        + "}\n"
+                        + "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        System.out.println(new Cat().kind);\n"
+                        + "    }\n"
+                        + "}",
+                "Cat",
+                "super",
+                new String[]{
+                        "this(\"Cat\");",
+                        "Pet(\"Cat\");",
+                        "super(\"Cat\");",
+                        "super(\"\");"
+                },
                 2));
         pool.add(new PracticalTask(
-                "oop-lab-3",
-                "Write a finally block that calls scanner.close();",
-                new String[]{"finally { scanner.close(); }"},
-                new String[]{"always { scanner.close(); }", "finally { scanner.close(); }", "after { scanner.close(); }", "final { scanner.close(); }"},
-                1));
-
-        // --- Subject 4: oop-lab-4 (Collections & Swing, 8 tasks) ---
-        pool.add(new PracticalTask(
-                "oop-lab-4",
-                "Declare a Set<String> variable named done initialized with a new HashSet<>().",
-                new String[]{"Set<String> done = new HashSet<>();", "HashSet<String> done = new HashSet<>();"},
-                new String[]{"Set<String> done = new Set<>();", "Set<String> done = new HashSet<>();", "List<String> done = new HashSet<>();", "Set<String> done = HashSet();"},
-                1));
-        pool.add(new PracticalTask(
-                "oop-lab-4",
-                "Declare a Map<Stat, Integer> named stats initialized as new EnumMap<>(Stat.class).",
-                new String[]{"Map<Stat, Integer> stats = new EnumMap<>(Stat.class);", "EnumMap<Stat, Integer> stats = new EnumMap<>(Stat.class);"},
-                new String[]{"Map<Stat, Integer> stats = new EnumMap<>();", "Map<Stat, Integer> stats = new EnumMap<>(Stat.class);", "EnumMap<Stat> stats = new EnumMap<>(Stat.class);", "Map<Stat, int> stats = new EnumMap<>(Stat.class);"},
-                1));
-        pool.add(new PracticalTask(
-                "oop-lab-4",
-                "Declare a List<Task> variable named tasks initialized with a new ArrayList<>().",
-                new String[]{"List<Task> tasks = new ArrayList<>();", "ArrayList<Task> tasks = new ArrayList<>();"},
-                new String[]{"List<Task> tasks = new List<>();", "List<Task> tasks = new ArrayList<>();", "ArrayList<Task> tasks = new Task[];", "List<Task> tasks = ArrayList();"},
-                1));
-        pool.add(new PracticalTask(
-                "oop-lab-4",
-                "Add assignmentId to Set<String> completedIds and return the boolean result.",
-                new String[]{"return completedIds.add(assignmentId);"},
-                new String[]{"return completedIds.put(assignmentId);", "return completedIds.push(assignmentId);", "return completedIds.add(assignmentId);", "completedIds.add(assignmentId); return true;"},
-                2));
-        pool.add(new PracticalTask(
-                "oop-lab-4",
-                "Return how many items are stored in Set<String> completedIds.",
-                new String[]{"return completedIds.size();"},
-                new String[]{"return completedIds.length;", "return completedIds.count();", "return completedIds.length();", "return completedIds.size();"},
-                3));
-        pool.add(new PracticalTask(
-                "oop-lab-4",
-                "Write the if header checking whether Set<String> completedIds already contains id.",
-                new String[]{"if (completedIds.contains(id))"},
-                new String[]{"if (completedIds.contains(id))", "if (completedIds.has(id))", "if (completedIds.includes(id))", "if (completedIds.get(id))"},
+                "cs-104",
+                "Make Cat extend Animal and override speak() to print Meow.",
+                "class Animal {\n"
+                        + "    void speak() { System.out.println(\"...\"); }\n"
+                        + "}\n"
+                        + "class Cat extends Animal {\n"
+                        + "    // TODO: override speak() to print \"Meow\"\n"
+                        + "    \n"
+                        + "}\n"
+                        + "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        new Cat().speak();\n"
+                        + "    }\n"
+                        + "}",
+                "Meow",
+                "extends",
+                new String[]{
+                        "void speak() { System.out.println(\"Meow\"); }",
+                        "void talk() { System.out.println(\"Meow\"); }",
+                        "void speak() { System.out.println(\"Woof\"); }",
+                        "String speak() { return \"Meow\"; }"
+                },
                 0));
         pool.add(new PracticalTask(
-                "oop-lab-4",
-                "Schedule new GameWindow().setVisible(true) on the Swing EDT using SwingUtilities.invokeLater.",
-                new String[]{"SwingUtilities.invokeLater(() -> new GameWindow().setVisible(true));"},
-                new String[]{"SwingUtilities.runNow(() -> new GameWindow().setVisible(true));", "SwingUtilities.invokeLater(() -> new GameWindow().setVisible(true));", "SwingUtilities.invokeLater(new GameWindow().setVisible(true));", "GameWindow.invokeLater(() -> setVisible(true));"},
+                "cs-104",
+                "Call c.addOne() twice, then print c.count.",
+                "class Counter {\n"
+                        + "    int count = 0;\n"
+                        + "    void addOne() { count++; }\n"
+                        + "}\n"
+                        + "public class Solution {\n"
+                        + "    public static void main(String[] args) {\n"
+                        + "        Counter c = new Counter();\n"
+                        + "        // TODO: call c.addOne() twice and print c.count\n"
+                        + "        \n"
+                        + "    }\n"
+                        + "}",
+                "2",
+                "",
+                new String[]{
+                        "c.addOne(); System.out.println(c.count);",
+                        "c.addOne(); c.addOne(); System.out.println(c.count);",
+                        "c.addOne(); c.addOne();",
+                        "System.out.println(c.count);"
+                },
                 1));
-        pool.add(new PracticalTask(
-                "oop-lab-4",
-                "Attach a lambda ActionListener to JButton btn that calls runTask().",
-                new String[]{"btn.addActionListener(e -> runTask());"},
-                new String[]{"btn.onClick(e -> runTask());", "btn.setAction(e -> runTask());", "btn.addActionListener(e -> runTask());", "btn.addListener(runTask());"},
-                2));
 
         return Collections.unmodifiableList(pool);
     }
