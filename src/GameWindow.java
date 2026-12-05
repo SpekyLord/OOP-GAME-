@@ -41,20 +41,32 @@ import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
+import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.Shape;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.awt.geom.AffineTransform;
+import java.awt.geom.Area;
+import java.awt.geom.Path2D;
+import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -314,7 +326,7 @@ public class GameWindow extends JFrame {
         logArea.setText("");
         appendLog("Day 1 begins at 08:00. Survive 5 days, complete all 10 assignments, and keep all stats >= 50!");
         appendLog("You get 8 Action Points (AP) per day. Most actions cost 1 AP; naps restore +2 AP and overnight sleep refills AP.");
-        appendLog("Click any room object (Bed, Desk & Laptop, Mini-Fridge, Phone, Door) to act.");
+        appendLog("Hover over a room object to see its name, then click it to choose an action.");
         bedroomPanel.moveTo("Center", false);
         centerCards.show(centerPanel, CARD_ROOM);
         refreshUI();
@@ -432,7 +444,13 @@ public class GameWindow extends JFrame {
         if (game.isOver()) {
             return;
         }
-        bedroomPanel.moveTo(objectKey, true);
+        bedroomPanel.moveTo(objectKey, true, () -> openObjectMenu(objectKey, sourceButton));
+    }
+
+    private void openObjectMenu(String objectKey, JButton sourceButton) {
+        if (!sourceButton.isShowing() || game.isOver()) {
+            return;
+        }
         List<Task> tasks = taskMenus.get(objectKey);
         if (tasks == null || tasks.isEmpty()) {
             return;
@@ -514,9 +532,9 @@ public class GameWindow extends JFrame {
                 ? sourceButton.getX() + sourceButton.getWidth() + 6
                 : sourceButton.getX() - menuSize.width - 6;
         int menuX = Math.max(0, Math.min(preferredX, bedroomPanel.getWidth() - menuSize.width));
-        int menuY = sourceButton.getY() + sourceButton.getHeight() + menuSize.height <= bedroomPanel.getHeight()
-                ? sourceButton.getHeight() : -menuSize.height;
-        popup.show(sourceButton, menuX - sourceButton.getX(), menuY);
+        int preferredY = sourceButton.getY() + sourceButton.getHeight() / 2;
+        int menuY = Math.max(0, Math.min(preferredY, bedroomPanel.getHeight() - menuSize.height));
+        popup.show(sourceButton, menuX - sourceButton.getX(), menuY - sourceButton.getY());
     }
 
     private String formatTaskMenuLabel(Task task) {
@@ -1349,19 +1367,26 @@ public class GameWindow extends JFrame {
     private class BedroomPanel extends JPanel {
 
         private static final double ANIM_DURATION_MS = 280.0;
-        private static final int CONTROL_HEIGHT = 34;
         private static final int ROOM_PADDING = 8;
-        private static final int ACTION_ROW_HEIGHT = 54;
+        private static final int ART_WIDTH = 900;
+        private static final int ART_HEIGHT = 616;
+        private static final int GLOW_PADDING = 7;
         private static final double CENTER_X = 0.50;
         private static final double CENTER_FLOOR_Y = 0.83;
         private static final Rectangle BEDROOM_ART_BOUNDS = new Rectangle(32, 340, 1976, 1352);
+        private static final Font HOTSPOT_FONT = new Font("SansSerif", Font.BOLD, 13);
+        private static final AffineTransform PHONE_PLACEMENT = phonePlacement();
+        private static final Shape PHONE_BODY = new RoundRectangle2D.Double(0, 0, 42, 58, 9, 9);
+        private static final Shape PHONE_OUTLINE = PHONE_PLACEMENT.createTransformedShape(PHONE_BODY);
+        private static final Shape FRIDGE_OUTLINE = outline(13, 448, 174, 445, 180, 450, 180, 616, 12, 616);
 
         private final ScaledImagePanel spritePanel;
-        private final JButton bedButton;
-        private final JButton deskButton;
-        private final JButton fridgeButton;
-        private final JButton phoneButton;
-        private final JButton doorButton;
+        private final RoomHotspot bedButton;
+        private final RoomHotspot deskButton;
+        private final RoomHotspot fridgeButton;
+        private final RoomHotspot phoneButton;
+        private final RoomHotspot doorButton;
+        private final List<RoomHotspot> hotspots;
         private final Map<String, BufferedImage> bedroomBackgrounds = new HashMap<>();
         // Each hotspot has a standing point on the floor of the bedroom artwork.
         private final Map<String, double[]> areaAnchors = Map.of(
@@ -1370,7 +1395,7 @@ public class GameWindow extends JFrame {
                 "Bed", new double[]{0.32, 0.88},
                 "Door", new double[]{0.92, 0.91},
                 "Desk & Laptop", new double[]{0.78, 0.82},
-                "Phone", new double[]{0.62, 0.92}
+                "Phone", new double[]{0.80, 0.91}
         );
 
         private String currentPeriod = "Morning";
@@ -1381,6 +1406,7 @@ public class GameWindow extends JFrame {
         private double targetRelX = CENTER_X;
         private double targetRelY = CENTER_FLOOR_Y;
         private long animStartNanos;
+        private Runnable afterMove;
         private final Timer moveTimer;
         private final Timer returnToCenterTimer;
 
@@ -1412,18 +1438,22 @@ public class GameWindow extends JFrame {
                     new EmptyBorder(3, 10, 3, 10)
             ));
 
-            bedButton = createHotspotButton("Bed", "Nap before 12:00, or sleep overnight from 12:00 onward");
-            deskButton = createHotspotButton("Desk & Laptop", "Work on Java coding assignments (requires energy)");
-            fridgeButton = createHotspotButton("Mini-Fridge", "Eat leftovers, drink water, or grab iced coffee");
-            phoneButton = createHotspotButton("Phone", "Order food online, chat with friends, or doomscroll");
-            doorButton = createHotspotButton("Door", "Step outside for fresh air and sanity recovery");
+            Area bedOutline = new Area(outline(
+                    371, 293, 374, 273, 499, 271, 509, 280, 507, 441, 291, 544, 278, 548,
+                    181, 533, 180, 447, 13, 447, 13, 393, 26, 392, 32, 369, 44, 359,
+                    110, 351, 159, 341, 245, 335, 267, 330, 303, 326, 358, 328));
+            bedOutline.subtract(new Area(FRIDGE_OUTLINE));
+            bedButton = new RoomHotspot("Bed", "Nap before noon or sleep overnight", bedOutline);
+            deskButton = new RoomHotspot("Desk & Laptop", "Work on Java assignments", deskOutline());
+            fridgeButton = new RoomHotspot("Mini-Fridge", "Eat leftovers or get a drink", FRIDGE_OUTLINE);
+            phoneButton = new RoomHotspot("Phone", "Order food, chat, or doomscroll", PHONE_OUTLINE);
+            doorButton = new RoomHotspot("Door", "Step outside", outline(
+                    855, 0, 900, 0, 900, 616, 891, 616, 873, 564, 852, 509,
+                    850, 482, 855, 337, 855, 225));
+            hotspots = List.of(bedButton, deskButton, fridgeButton, phoneButton, doorButton);
 
             // Add hotspot buttons before the sprite so buttons always stay clickable and on top.
-            add(bedButton);
-            add(deskButton);
-            add(fridgeButton);
-            add(phoneButton);
-            add(doorButton);
+            hotspots.forEach(this::add);
             add(moodLabel);
             add(spritePanel);
 
@@ -1432,22 +1462,63 @@ public class GameWindow extends JFrame {
             returnToCenterTimer.setRepeats(false);
         }
 
-        private JButton createHotspotButton(String objectKey, String tooltip) {
-            JButton btn = new JButton(objectKey);
-            btn.setToolTipText(tooltip);
-            btn.setFont(new Font("SansSerif", Font.BOLD, 13));
-            btn.setOpaque(true);
-            btn.setContentAreaFilled(true);
-            btn.setBackground(new Color(38, 46, 66));
-            btn.setForeground(TEXT_LIGHT);
-            btn.setFocusPainted(false);
-            btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            btn.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(ACCENT_BLUE, 2),
-                    new EmptyBorder(6, 12, 6, 12)
-            ));
-            btn.addActionListener(e -> showObjectMenu(objectKey, btn));
-            return btn;
+        private static AffineTransform phonePlacement() {
+            AffineTransform position = AffineTransform.getTranslateInstance(782, 365);
+            position.rotate(Math.toRadians(8), 21, 29);
+            return position;
+        }
+
+        private static Shape outline(int... points) {
+            Path2D path = new Path2D.Double();
+            path.moveTo(points[0], points[1]);
+            for (int i = 2; i < points.length; i += 2) {
+                path.lineTo(points[i], points[i + 1]);
+            }
+            path.closePath();
+            return path;
+        }
+
+        private static Shape deskOutline() {
+            Area shape = new Area(outline(
+                    512, 324, 536, 320, 650, 323, 665, 332, 710, 332, 718, 325,
+                    842, 323, 851, 329, 850, 493, 841, 508, 831, 504, 831, 345,
+                    708, 345, 659, 342, 631, 345, 632, 460, 622, 472, 615, 466,
+                    617, 345, 553, 345, 551, 442, 534, 458, 519, 461, 523, 345, 513, 339));
+            shape.add(new Area(outline(532, 289, 599, 288, 608, 328, 537, 332)));
+            shape.add(new Area(outline(704, 268, 712, 263, 776, 263, 783, 270,
+                    783, 318, 776, 327, 680, 329, 685, 317, 703, 310)));
+            shape.add(new Area(outline(
+                    629, 258, 629, 255, 635, 248, 636, 241, 639, 237, 649, 238,
+                    653, 246, 652, 313, 662, 314, 668, 318, 671, 324, 668, 327,
+                    632, 327, 632, 320, 638, 316, 648, 313, 649, 247, 646, 242,
+                    643, 242, 643, 248, 648, 255, 647, 258)));
+            shape.add(chairOutline());
+            shape.add(new Area(outline(
+                    788, 376, 796, 374, 825, 375, 833, 385, 832, 480, 786, 481, 786, 388)));
+            shape.subtract(new Area(PHONE_OUTLINE));
+            return shape;
+        }
+
+        private static Area chairOutline() {
+            Area chair = new Area(outline(
+                    654, 325, 662, 322, 689, 322, 702, 325, 711, 334, 713, 344,
+                    709, 355, 699, 366, 682, 372, 684, 384, 697, 382, 716, 384,
+                    752, 386, 764, 389, 768, 394, 765, 400, 754, 407, 738, 411,
+                    721, 414, 696, 413, 679, 408, 670, 404, 663, 399, 663, 394,
+                    670, 390, 676, 389, 672, 373, 666, 371, 662, 366, 655, 341));
+            chair.add(new Area(outline(
+                    672, 402, 687, 406, 695, 411, 699, 417, 690, 420, 684, 426,
+                    680, 444, 673, 465, 664, 492, 661, 496, 656, 494, 658, 479,
+                    667, 451, 672, 429, 675, 419, 670, 410)));
+            chair.add(new Area(outline(
+                    709, 409, 714, 410, 709, 446, 707, 471, 702, 472, 702, 461, 706, 438)));
+            chair.add(new Area(outline(
+                    726, 409, 740, 408, 744, 418, 744, 505, 740, 508, 736, 505, 736, 473,
+                    737, 441, 736, 420, 733, 416, 726, 416)));
+            chair.add(new Area(outline(
+                    748, 408, 754, 403, 760, 415, 763, 439, 771, 459, 778, 480,
+                    774, 483, 769, 478, 762, 458, 755, 438, 752, 420)));
+            return chair;
         }
 
         private double[] destinationFor(String areaKey) {
@@ -1459,7 +1530,12 @@ public class GameWindow extends JFrame {
         }
 
         void moveTo(String areaKey, boolean animate) {
+            moveTo(areaKey, animate, null);
+        }
+
+        void moveTo(String areaKey, boolean animate, Runnable onArrival) {
             returnToCenterTimer.stop();
+            afterMove = onArrival;
             double[] anchor = destinationFor(areaKey);
             if (!animate) {
                 moveTimer.stop();
@@ -1469,9 +1545,13 @@ public class GameWindow extends JFrame {
                 targetRelY = anchor[1];
                 positionCharacter();
                 repaint();
+                finishMove();
                 return;
             }
             if (Math.abs(targetRelX - anchor[0]) < 1e-4 && Math.abs(targetRelY - anchor[1]) < 1e-4) {
+                if (!moveTimer.isRunning()) {
+                    finishMove();
+                }
                 return;
             }
             startRelX = currentRelX;
@@ -1497,6 +1577,15 @@ public class GameWindow extends JFrame {
             repaint();
             if (t >= 1.0) {
                 moveTimer.stop();
+                finishMove();
+            }
+        }
+
+        private void finishMove() {
+            Runnable action = afterMove;
+            afterMove = null;
+            if (action != null) {
+                action.run();
             }
         }
 
@@ -1518,26 +1607,32 @@ public class GameWindow extends JFrame {
             }
 
             Rectangle room = roomBounds();
-            if (bedroomBackgrounds.get(currentPeriod) != null) {
-                placeRoomButton(fridgeButton, room, 0.11, 0.83);
+            if (bedroomBackgrounds.get(currentPeriod) == null) {
+                layoutFallbackHotspots(room);
             } else {
-                placeRoomButton(fridgeButton, room, 0.11, 0.34);
+                AffineTransform coordinates = artTransform(room);
+                for (RoomHotspot hotspot : hotspots) {
+                    hotspot.place(coordinates.createTransformedShape(hotspot.artShape));
+                }
             }
-            placeRoomButton(bedButton, room, 0.30, 0.64);
-            placeRoomButton(deskButton, room, 0.81, 0.53);
-            placeRoomButton(doorButton, room, 0.96, 0.36);
-
-            // The phone is still a separate action because it isn't drawn in the room.
-            int actionWidth = Math.max(116, phoneButton.getPreferredSize().width);
-            int actionY = h - CONTROL_HEIGHT - 10;
-            phoneButton.setBounds((w - actionWidth) / 2, actionY, actionWidth, CONTROL_HEIGHT);
 
             positionCharacter();
         }
 
+        private void layoutFallbackHotspots(Rectangle room) {
+            int w = room.width;
+            int h = room.height;
+            fridgeButton.place(new Rectangle(room.x + (int) (w * .06), room.y + (int) (h * .27), 78, 108));
+            bedButton.place(new Rectangle(room.x + (int) (w * .04), room.y + (int) (h * .67), 185, 88));
+            doorButton.place(new Rectangle(room.x + (int) (w * .80), room.y + (int) (h * .17), 86, 114));
+            deskButton.place(new Rectangle(room.x + Math.min((int) (w * .72), w - 234),
+                    room.y + (int) (h * .66) - 48, 216, 90));
+            phoneButton.place(new Rectangle(room.x + (int) (w * .79) + 36, room.y + (int) (h * .86) - 12, 24, 30));
+        }
+
         private Rectangle roomBounds() {
             int availableWidth = Math.max(0, getWidth() - 2 * ROOM_PADDING);
-            int availableHeight = Math.max(0, getHeight() - ACTION_ROW_HEIGHT - ROOM_PADDING);
+            int availableHeight = Math.max(0, getHeight() - 2 * ROOM_PADDING);
             BufferedImage bedroom = bedroomBackgrounds.get(currentPeriod);
             if (bedroom == null) {
                 return new Rectangle(ROOM_PADDING, ROOM_PADDING, availableWidth, availableHeight);
@@ -1551,13 +1646,10 @@ public class GameWindow extends JFrame {
                     ROOM_PADDING + (availableHeight - height) / 2, width, height);
         }
 
-        private void placeRoomButton(JButton button, Rectangle room, double relX, double relY) {
-            int buttonWidth = Math.max(84, button.getPreferredSize().width);
-            int x = room.x + (int) Math.round(room.width * relX) - buttonWidth / 2;
-            int right = room.x + room.width - buttonWidth - ROOM_PADDING;
-            x = Math.max(room.x + ROOM_PADDING, Math.min(x, right));
-            int y = room.y + (int) Math.round(room.height * relY) - CONTROL_HEIGHT / 2;
-            button.setBounds(x, y, buttonWidth, CONTROL_HEIGHT);
+        private static AffineTransform artTransform(Rectangle room) {
+            AffineTransform transform = AffineTransform.getTranslateInstance(room.x, room.y);
+            transform.scale(room.width / (double) ART_WIDTH, room.height / (double) ART_HEIGHT);
+            return transform;
         }
 
         private void positionCharacter() {
@@ -1594,6 +1686,10 @@ public class GameWindow extends JFrame {
             } else if (!room.isEmpty()) {
                 g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
                 g2.drawImage(bedroom, room.x, room.y, room.width, room.height, null);
+                paintPhone(g2, room);
+            }
+            for (RoomHotspot hotspot : hotspots) {
+                hotspot.paintOutline(g2);
             }
 
             // Soft ground shadow under the character's current location.
@@ -1604,6 +1700,148 @@ public class GameWindow extends JFrame {
             g2.setColor(new Color(12, 15, 22, 110));
             g2.fillOval(shadowX, shadowY, shadowW, shadowH);
             g2.dispose();
+        }
+
+        private void paintPhone(Graphics2D graphics, Rectangle room) {
+            Graphics2D g2 = (Graphics2D) graphics.create();
+            g2.transform(artTransform(room));
+            g2.transform(PHONE_PLACEMENT);
+            g2.setColor(new Color(17, 23, 32));
+            g2.fill(PHONE_BODY);
+            g2.setColor(new Color(57, 91, 115));
+            g2.fillRoundRect(4, 5, 34, 44, 6, 6);
+            g2.setColor(new Color(160, 201, 215));
+            g2.fillRoundRect(12, 20, 18, 11, 5, 5);
+            g2.fillPolygon(new int[]{15, 16, 22}, new int[]{29, 34, 29}, 3);
+            g2.setColor(new Color(172, 186, 193));
+            g2.fillRoundRect(16, 53, 10, 2, 2, 2);
+            g2.dispose();
+        }
+
+        @Override
+        public boolean isOptimizedDrawingEnabled() {
+            return false; // Glow bounds and the sprite can overlap.
+        }
+
+        @Override
+        protected void paintChildren(Graphics graphics) {
+            super.paintChildren(graphics);
+            RoomHotspot active = null;
+            for (RoomHotspot hotspot : hotspots) {
+                if (hotspot.getModel().isRollover()) {
+                    active = hotspot;
+                    break;
+                }
+                if (hotspot.hasFocus()) {
+                    active = hotspot;
+                }
+            }
+            if (active != null) {
+                paintHotspotLabel(graphics, active);
+            }
+        }
+
+        private void paintHotspotLabel(Graphics graphics, RoomHotspot hotspot) {
+            Rectangle room = roomBounds();
+            Graphics2D g2 = (Graphics2D) graphics.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g2.setFont(HOTSPOT_FONT);
+            FontMetrics metrics = g2.getFontMetrics();
+            String text = hotspot.getText();
+            int width = metrics.stringWidth(text) + 22;
+            int height = metrics.getHeight() + 10;
+            Point hover = hotspot.getModel().isRollover() ? hotspot.hoverPoint : null;
+            int x = hover == null ? hotspot.getX() + (hotspot.getWidth() - width) / 2
+                    : hotspot.getX() + hover.x + 12;
+            x = Math.max(room.x + 4, Math.min(x, room.x + room.width - width - 4));
+            int y = (hover == null ? hotspot.getY() : hotspot.getY() + hover.y) - height - 6;
+            y = Math.max(room.y + 6, y);
+            g2.setColor(new Color(12, 19, 32, 230));
+            g2.fillRoundRect(x, y, width, height, 14, 14);
+            g2.setColor(new Color(191, 230, 255));
+            g2.drawString(text, x + 11, y + 5 + metrics.getAscent());
+            g2.dispose();
+        }
+
+        private class RoomHotspot extends JButton {
+            private final Shape artShape;
+            private Shape hitShape;
+            private Point hoverPoint;
+
+            RoomHotspot(String name, String description, Shape artShape) {
+                super(name);
+                this.artShape = artShape;
+                getAccessibleContext().setAccessibleDescription(description);
+                setContentAreaFilled(false);
+                setBorderPainted(false);
+                setFocusPainted(false);
+                setOpaque(false);
+                setRolloverEnabled(true);
+                setRequestFocusEnabled(false);
+                setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                addActionListener(event -> showObjectMenu(name, this));
+                addChangeListener(event -> BedroomPanel.this.repaint());
+                MouseAdapter trackPointer = new MouseAdapter() {
+                    @Override public void mouseEntered(MouseEvent event) { mouseMoved(event); }
+
+                    @Override public void mouseMoved(MouseEvent event) {
+                        hoverPoint = event.getPoint();
+                        BedroomPanel.this.repaint();
+                    }
+                };
+                addMouseListener(trackPointer);
+                addMouseMotionListener(trackPointer);
+                addFocusListener(new FocusAdapter() {
+                    @Override public void focusGained(FocusEvent event) { BedroomPanel.this.repaint(); }
+                    @Override public void focusLost(FocusEvent event) { BedroomPanel.this.repaint(); }
+                });
+            }
+
+            void place(Shape panelShape) {
+                Rectangle bounds = panelShape.getBounds();
+                bounds.grow(GLOW_PADDING, GLOW_PADDING);
+                hitShape = AffineTransform.getTranslateInstance(-bounds.x, -bounds.y)
+                        .createTransformedShape(panelShape);
+                setBounds(bounds);
+            }
+
+            @Override
+            public boolean contains(int x, int y) {
+                return hitShape != null && hitShape.contains(x + 0.5, y + 0.5);
+            }
+
+            @Override
+            protected void paintComponent(Graphics graphics) {
+                // The bedroom paints the outlines behind the character.
+            }
+
+            private void paintOutline(Graphics2D graphics) {
+                if (hitShape == null) {
+                    return;
+                }
+                Graphics2D g2 = (Graphics2D) graphics.create();
+                g2.translate(getX(), getY());
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                boolean active = getModel().isRollover() || hasFocus();
+                if (active) {
+                    g2.setColor(new Color(106, 204, 255, getModel().isPressed() ? 58 : 27));
+                    g2.fill(hitShape);
+                    stroke(g2, 11, new Color(78, 175, 246, 45));
+                    stroke(g2, 6, new Color(99, 191, 255, 105));
+                    stroke(g2, 2, new Color(221, 247, 255, 245));
+                } else {
+                    stroke(g2, 3, new Color(19, 33, 52, 138));
+                    stroke(g2, 1, new Color(222, 239, 248, 150));
+                }
+                g2.dispose();
+            }
+
+            private void stroke(Graphics2D g2, float width, Color color) {
+                g2.setColor(color);
+                g2.setStroke(new BasicStroke(width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(hitShape);
+            }
         }
 
         private void paintFallbackBedroom(Graphics2D g2, int w, int h) {
