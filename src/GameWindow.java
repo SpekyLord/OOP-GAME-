@@ -773,51 +773,18 @@ public class GameWindow extends JFrame {
             case BAD -> DANGER_RED;
         });
 
-        // GOOD and BAD show imported ending artwork with preserved aspect ratio; NEUTRAL is text-only.
-        if (ending == Ending.GOOD || ending == Ending.BAD) {
-            String path = ending == Ending.GOOD
-                    ? "assets/endings/connected.png"
-                    : "assets/endings/burned-out.png";
-            BufferedImage art = loadImage(path);
-            ScaledImagePanel artPanel = new ScaledImagePanel(
-                    art,
-                    ending.getTitle() + " illustration unavailable (" + path + ")"
-            );
-            artPanel.setBackground(BG_DARK);
-            artPanel.setPreferredSize(new Dimension(480, 290));
-            card.add(artPanel, BorderLayout.CENTER);
-        } else {
-            JPanel neutralTextPanel = new JPanel();
-            neutralTextPanel.setBackground(BG_DARK);
-            neutralTextPanel.setLayout(new BoxLayout(neutralTextPanel, BoxLayout.Y_AXIS));
-            neutralTextPanel.setBorder(new EmptyBorder(36, 36, 36, 36));
-
-            JLabel subtitle = new JLabel("Neutral Ending — Deadlines Met, Balance Missed");
-            subtitle.setAlignmentX(CENTER_ALIGNMENT);
-            subtitle.setFont(new Font("SansSerif", Font.BOLD, 16));
-            subtitle.setForeground(WARN_AMBER);
-
-            JTextArea flavor = new JTextArea(
-                    ending.getClosingText() + "\n\n"
-                            + "You submitted at least 15 assignments before the end of the break, "
-                            + "but at least one of your wellbeing stats finished below 50.\n"
-                            + "Next time, make sure to rest, hydrate, eat, and protect your sanity too."
-            );
-            flavor.setEditable(false);
-            flavor.setLineWrap(true);
-            flavor.setWrapStyleWord(true);
-            flavor.setOpaque(false);
-            flavor.setForeground(TEXT_LIGHT);
-            flavor.setFont(new Font("SansSerif", Font.PLAIN, 15));
-            flavor.setMaximumSize(new Dimension(560, 180));
-
-            neutralTextPanel.add(Box.createVerticalGlue());
-            neutralTextPanel.add(subtitle);
-            neutralTextPanel.add(Box.createVerticalStrut(14));
-            neutralTextPanel.add(flavor);
-            neutralTextPanel.add(Box.createVerticalGlue());
-            card.add(neutralTextPanel, BorderLayout.CENTER);
-        }
+        String path = switch (ending) {
+            case GOOD -> "assets/endings/connected.png";
+            case NEUTRAL -> "assets/endings/Another Day.png";
+            case BAD -> "assets/endings/burned-out.png";
+        };
+        ScaledImagePanel artPanel = new ScaledImagePanel(
+                loadImage(path),
+                ending.getTitle() + " illustration unavailable (" + path + ")"
+        );
+        artPanel.setBackground(BG_DARK);
+        artPanel.setPreferredSize(new Dimension(480, 290));
+        card.add(artPanel, BorderLayout.CENTER);
 
         JPanel bottomPanel = new JPanel(new BorderLayout(0, 10));
         bottomPanel.setOpaque(false);
