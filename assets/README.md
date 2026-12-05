@@ -1,6 +1,6 @@
-# Game art
+# Game assets
 
-Art by Jules. The seven PNGs below were imported from the supplied OOP Assets ZIP. Local file names use lowercase and no spaces.
+Art by Jules. The character art, bedroom backgrounds, ending illustrations, and notification icon come from the supplied OOP Assets archives.
 
 | ZIP file name | Repo path from this folder | Intended use |
 | --- | --- | --- |
@@ -11,5 +11,21 @@ Art by Jules. The seven PNGs below were imported from the supplied OOP Assets ZI
 | `burnout.png` | `characters/burnout.png` | Burnout expression |
 | `Connect.png` | `endings/connected.png` | SIGNAL: CONNECTED |
 | `BurnOut ENDING.png` | `endings/burned-out.png` | BURNED OUT |
+| `Another Day.png` | `endings/Another Day.png` | ANOTHER DAY |
+| `Morning.png`, `Afternoon.png`, `Night.png` | `backgrounds/` | Bedroom by time of day |
+| `Notif.png` | `ui/Notif.png` | Bathroom notification |
 
-The archive contained empty bedroom and kitchen background folders. It supplied no item art, UI art, or splash image for ANOTHER DAY. The Swing prototype can use simple room controls and a text panel for the neutral ending. Scale images to fit while preserving their aspect ratio.
+The kitchen folder in the archive was empty.
+
+## Soundtrack
+
+The six supplied MP3s were converted to 22.05 kHz mono PCM WAVs so the game can play them with Java Sound. The room tracks loop by time of day, while each ending track plays once.
+
+| ZIP source | Game file |
+| --- | --- |
+| `Morning.mp3` | `audio/morning.wav` |
+| `Afternoon.mp3` | `audio/afternoon.wav` |
+| `Night.mp3` | `audio/night.wav` |
+| `Signal Connect.mp3` | `audio/signal-connected.wav` |
+| `Another Day.mp3` | `audio/another-day.wav` |
+| `Burn Out.mp3` | `audio/burned-out.wav` |

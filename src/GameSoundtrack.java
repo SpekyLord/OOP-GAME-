@@ -1,0 +1,97 @@
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import javax.sound.sampled.AudioInputStream;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.Clip;
+import javax.sound.sampled.FloatControl;
+import javax.sound.sampled.LineUnavailableException;
+import javax.sound.sampled.UnsupportedAudioFileException;
+
+final class GameSoundtrack {
+
+    private final Path audioDirectory;
+    private final ExecutorService audioWorker = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "game-soundtrack");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    // The Swing thread selects a track. The worker owns the playback device.
+    private String track;
+    private boolean loops;
+    private boolean muted;
+    private Clip clip;
+
+    GameSoundtrack(Path audioDirectory) {
+        this.audioDirectory = audioDirectory;
+    }
+
+    void play(String track, boolean loops) {
+        if (track.equals(this.track) && loops == this.loops) {
+            return;
+        }
+        this.track = track;
+        this.loops = loops;
+        if (!muted) {
+            queuePlayback();
+        }
+    }
+
+    void setMuted(boolean muted) {
+        if (this.muted != muted) {
+            this.muted = muted;
+            queuePlayback();
+        }
+    }
+
+    private void queuePlayback() {
+        if (audioDirectory == null || audioWorker.isShutdown()) {
+            return;
+        }
+        String nextTrack = muted ? null : track;
+        boolean nextLoops = loops;
+        audioWorker.execute(() -> switchTrack(nextTrack, nextLoops));
+    }
+
+    private void switchTrack(String nextTrack, boolean nextLoops) {
+        stopClip();
+        if (nextTrack == null) {
+            return;
+        }
+
+        Path audioFile = audioDirectory.resolve(nextTrack + ".wav");
+        try (AudioInputStream stream = AudioSystem.getAudioInputStream(audioFile.toFile())) {
+            clip = AudioSystem.getClip();
+            clip.open(stream);
+            if (clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
+                FloatControl gain = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
+                gain.setValue(Math.max(gain.getMinimum(), Math.min(-12, gain.getMaximum())));
+            }
+            if (nextLoops) {
+                clip.loop(Clip.LOOP_CONTINUOUSLY);
+            } else {
+                clip.start();
+            }
+        } catch (IOException | UnsupportedAudioFileException | LineUnavailableException | IllegalArgumentException error) {
+            stopClip();
+            System.err.println("Couldn't play " + audioFile + ": " + error.getMessage());
+        }
+    }
+
+    private void stopClip() {
+        if (clip != null) {
+            clip.stop();
+            clip.close();
+            clip = null;
+        }
+    }
+
+    void close() {
+        if (!audioWorker.isShutdown()) {
+            audioWorker.execute(this::stopClip);
+            audioWorker.shutdown();
+        }
+    }
+}

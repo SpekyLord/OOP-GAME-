@@ -32,6 +32,7 @@ import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import javax.swing.SwingConstants;
 import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
@@ -64,6 +65,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.DataFormatException;
@@ -91,6 +93,7 @@ public class GameWindow extends JFrame {
     private final Map<String, BufferedImage> itemSprites = new LinkedHashMap<>();
     private final Map<String, ImageIcon> taskIcons = new HashMap<>();
     private final Set<String> completedAssignmentIds = new HashSet<>();
+    private final GameSoundtrack soundtrack = new GameSoundtrack(resolveAssetPath("assets/audio"));
     private final ImageIcon bathroomNotificationIcon = createMenuIcon(
             cropToOpaqueBounds(loadImage("assets/ui/Notif.png"), 12, 150), 72);
 
@@ -109,6 +112,17 @@ public class GameWindow extends JFrame {
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setMinimumSize(new Dimension(940, 700));
         setPreferredSize(new Dimension(1060, 760));
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowOpened(WindowEvent event) {
+                refreshRoomMusic();
+            }
+
+            @Override
+            public void windowClosed(WindowEvent event) {
+                soundtrack.close();
+            }
+        });
 
         loadCharacterSprites();
         loadItemSprites();
@@ -186,8 +200,17 @@ public class GameWindow extends JFrame {
         newGameButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         newGameButton.addActionListener(e -> confirmNewGame());
 
+        JToggleButton muteButton = new JToggleButton("Mute Music");
+        muteButton.setFocusPainted(false);
+        muteButton.setBackground(BG_CARD);
+        muteButton.setForeground(TEXT_LIGHT);
+        muteButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        muteButton.addActionListener(e -> soundtrack.setMuted(muteButton.isSelected()));
+
         rightHeader.add(apLabel);
         rightHeader.add(workLabel);
+        rightHeader.add(muteButton);
+        rightHeader.add(Box.createHorizontalStrut(8));
         rightHeader.add(newGameButton);
 
         headerRow.add(dayClockLabel, BorderLayout.WEST);
@@ -751,11 +774,27 @@ public class GameWindow extends JFrame {
         String mood = resolveMood(player);
         moodLabel.setText("Mood: " + capitalize(mood));
         bedroomPanel.updateState(characterSprites.get(mood), mood, game.period());
+        refreshRoomMusic();
+    }
+
+    private void refreshRoomMusic() {
+        if (isShowing() && !game.isOver()) {
+            soundtrack.play(game.period().toLowerCase(Locale.ROOT), true);
+        }
     }
 
     private void showEndingScreen() {
         Ending ending = game.ending();
         Player player = game.getPlayer();
+
+        if (isShowing()) {
+            String endingTrack = switch (ending) {
+                case GOOD -> "signal-connected";
+                case NEUTRAL -> "another-day";
+                case BAD -> "burned-out";
+            };
+            soundtrack.play(endingTrack, false);
+        }
 
         appendLog("=== GAME OVER: " + ending.getTitle() + " ===");
         appendLog(ending.getClosingText());
