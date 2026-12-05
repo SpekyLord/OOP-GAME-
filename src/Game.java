@@ -1,6 +1,7 @@
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.Random;
 
 public class Game {
@@ -19,6 +20,7 @@ public class Game {
 
     private final Player player = new Player();
     private final Random random;
+    private final EnumMap<FridgeItem, Integer> fridgeStock = new EnumMap<>(FridgeItem.class);
     private int day = 1;
     private int hour = STARTING_HOUR;
     private int actionPoints = MAX_ACTION_POINTS;
@@ -31,6 +33,9 @@ public class Game {
 
     Game(Random random) {
         this.random = Objects.requireNonNull(random, "random");
+        for (FridgeItem item : FridgeItem.values()) {
+            fridgeStock.put(item, item.startingServings());
+        }
     }
 
     public Player getPlayer() {
@@ -51,6 +56,15 @@ public class Game {
 
     public int getMaxActionPoints() {
         return MAX_ACTION_POINTS;
+    }
+
+    OptionalInt servingsRemaining(Task task) {
+        FridgeItem item = fridgeItemFor(task);
+        return item == null ? OptionalInt.empty() : OptionalInt.of(fridgeStock.get(item));
+    }
+
+    private static FridgeItem fridgeItemFor(Task task) {
+        return task instanceof PhysiologicalTask action ? action.getFridgeItem() : null;
     }
 
     record ActionPreview(int hours, boolean overnight, boolean nextMorning,
@@ -86,6 +100,10 @@ public class Game {
         if (task instanceof CodeTask codeTask && player.hasCompletedWork(codeTask.getAssignmentId())) {
             throw new TaskBlockedException(codeTask.getName() + " is already completed and cannot be chosen again.");
         }
+        FridgeItem fridgeItem = fridgeItemFor(task);
+        if (fridgeItem != null && fridgeStock.get(fridgeItem) == 0) {
+            throw new TaskBlockedException(task.getName() + " is out of stock.");
+        }
 
         TaskTiming timing = timingFor(task);
         double drainFactor = task.drainFactor();
@@ -105,6 +123,9 @@ public class Game {
         }
 
         String message = task.perform(player, hour);
+        if (fridgeItem != null) {
+            fridgeStock.put(fridgeItem, fridgeStock.get(fridgeItem) - 1);
+        }
         if (isOver()) {
             return message;
         }

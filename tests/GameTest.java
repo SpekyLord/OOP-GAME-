@@ -14,6 +14,9 @@ public class GameTest {
         lateBathroomTripRollsOverAndCanEndTheBreak();
         waterPreviewIncludesTimeDrainAndStatCap();
         sleepPreviewHandlesNapAndOvernight();
+        coffeeUsesSharedSupplyAcrossDays();
+        colaAndLeftoversRunOutIndependently();
+        blockedActionDoesNotUseAFridgeServing();
     }
 
     private static void drinkWaterRestoresHydration() throws TaskBlockedException {
@@ -179,6 +182,87 @@ public class GameTest {
         int energyBefore = game.getPlayer().get(Stat.ENERGY);
         game.run(sleep);
         assert game.getPlayer().get(Stat.ENERGY) - energyBefore == overnight.statChanges().get(Stat.ENERGY);
+    }
+
+    private static void coffeeUsesSharedSupplyAcrossDays() throws TaskBlockedException {
+        Game game = gameWithoutBathroomEvents();
+        Task icedCoffee = PhysiologicalTask.drinkCoffee();
+        Task hotCoffee = PhysiologicalTask.drinkHotCoffee();
+        Task water = PhysiologicalTask.drinkWater();
+
+        assert game.servingsRemaining(icedCoffee).orElseThrow() == 3;
+        game.run(icedCoffee);
+        assert game.servingsRemaining(hotCoffee).orElseThrow() == 2;
+        game.run(hotCoffee);
+        game.run(hotCoffee);
+        assert game.servingsRemaining(icedCoffee).orElseThrow() == 0;
+        assert game.servingsRemaining(hotCoffee).orElseThrow() == 0;
+        assertOutOfStock(game, icedCoffee);
+
+        assert game.servingsRemaining(water).isEmpty();
+        game.run(water);
+        game.run(new SleepTask());
+        assert game.getDay() == 2;
+        assertOutOfStock(game, hotCoffee);
+        game.run(water);
+        assert game.servingsRemaining(water).isEmpty();
+        assert new Game().servingsRemaining(hotCoffee).orElseThrow() == 3;
+    }
+
+    private static void colaAndLeftoversRunOutIndependently() throws TaskBlockedException {
+        Game game = gameWithoutBathroomEvents();
+        Task cola = PhysiologicalTask.drinkCola();
+        Task leftovers = PhysiologicalTask.eatLeftovers();
+        for (int i = 0; i < 3; i++) {
+            game.run(cola);
+        }
+        assertOutOfStock(game, cola);
+        assert game.servingsRemaining(leftovers).orElseThrow() == 3;
+
+        for (int i = 0; i < 3; i++) {
+            game.run(leftovers);
+        }
+        assertOutOfStock(game, leftovers);
+        assert game.servingsRemaining(PhysiologicalTask.drinkCoffee()).orElseThrow() == 3;
+    }
+
+    private static void blockedActionDoesNotUseAFridgeServing() throws TaskBlockedException {
+        Game game = gameWithoutBathroomEvents();
+        Task water = PhysiologicalTask.drinkWater();
+        for (int i = 0; i < 8; i++) {
+            game.run(water);
+        }
+        Task coffee = PhysiologicalTask.drinkCoffee();
+        try {
+            game.run(coffee);
+            throw new AssertionError("Coffee should be blocked at zero AP");
+        } catch (TaskBlockedException blocked) {
+            assert blocked.getMessage().contains("requires 1 AP");
+        }
+        assert game.servingsRemaining(coffee).orElseThrow() == 3;
+    }
+
+    private static Game gameWithoutBathroomEvents() {
+        return new Game(new Random() {
+            @Override
+            public int nextInt(int bound) {
+                return bound - 1;
+            }
+        });
+    }
+
+    private static void assertOutOfStock(Game game, Task task) {
+        int hour = game.getHour();
+        int actionPoints = game.getActionPoints();
+        int hydration = game.getPlayer().get(Stat.HYDRATION);
+        try {
+            game.run(task);
+            throw new AssertionError("Expected out of stock task to be blocked");
+        } catch (TaskBlockedException blocked) {
+            assert blocked.getMessage().contains("out of stock");
+        }
+        assert game.getHour() == hour && game.getActionPoints() == actionPoints;
+        assert game.getPlayer().get(Stat.HYDRATION) == hydration;
     }
 
     private static Task waitTask(int hours) {

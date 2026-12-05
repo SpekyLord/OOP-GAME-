@@ -82,6 +82,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
@@ -557,9 +558,15 @@ public class GameWindow extends JFrame {
     }
 
     private JMenuItem createActionMenuItem(Task task) {
+        String name = task.getName().replaceFirst("\\s*\\(\\d+h\\)$", "");
+        OptionalInt servings = game.servingsRemaining(task);
+        if (servings.orElse(-1) == 0) {
+            JMenuItem item = new JMenuItem(name + " — Out of stock");
+            item.setEnabled(false);
+            return item;
+        }
         Game.ActionPreview preview = game.previewAction(task);
-        String title = task.isSleep() ? (preview.overnight() ? "Sleep Overnight" : "Take a Nap")
-                : task.getName().replaceFirst("\\s*\\(\\d+h\\)$", "");
+        String title = task.isSleep() ? (preview.overnight() ? "Sleep Overnight" : "Take a Nap") : name;
         String cost = preview.hours() + "h · " + task.actionPointCost() + " AP";
         if (preview.immediateBurnout()) {
             cost = "Burnout ends the game";
@@ -567,6 +574,9 @@ public class GameWindow extends JFrame {
             cost = preview.nextMorning() ? "Until 08:00 next day · 0 AP · Refills AP" : "Until break ends · 0 AP";
         } else if (task.actionPointRestore(game.getHour()) > 0) {
             cost += " · Restores up to " + task.actionPointRestore(game.getHour()) + " AP";
+        }
+        if (servings.isPresent()) {
+            cost += " · " + servings.getAsInt() + " left";
         }
 
         List<String> plainEffects = new ArrayList<>();
