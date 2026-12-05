@@ -12,7 +12,8 @@ Art by Jules. The character art, bedroom backgrounds, ending illustrations, and 
 | `Connect.png` | `endings/connected.png` | SIGNAL: CONNECTED |
 | `BurnOut ENDING.png` | `endings/burned-out.png` | BURNED OUT |
 | `Another Day.png` | `endings/Another Day.png` | ANOTHER DAY |
-| `Morning.png`, `Afternoon.png`, `Night.png` | `backgrounds/` | Bedroom by time of day |
+| `MorningF.jpg`, `AfternoonF.jpg`, `NightF.jpg` | `backgrounds/` | Bedroom with the fridge by time of day |
+| `BSCS.mp4` | `characters/BSCS.mp4` | Full-body character clip reserved for future use |
 | `Notif.png` | `ui/Notif.png` | Bathroom notification |
 
 The kitchen folder in the archive was empty.

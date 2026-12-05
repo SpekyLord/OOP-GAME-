@@ -1354,6 +1354,7 @@ public class GameWindow extends JFrame {
         private static final int ACTION_ROW_HEIGHT = 54;
         private static final double CENTER_X = 0.50;
         private static final double CENTER_FLOOR_Y = 0.83;
+        private static final Rectangle BEDROOM_ART_BOUNDS = new Rectangle(32, 340, 1976, 1352);
 
         private final ScaledImagePanel spritePanel;
         private final JButton bedButton;
@@ -1365,7 +1366,7 @@ public class GameWindow extends JFrame {
         // Each hotspot has a standing point on the floor of the bedroom artwork.
         private final Map<String, double[]> areaAnchors = Map.of(
                 "Center", new double[]{CENTER_X, CENTER_FLOOR_Y},
-                "Mini-Fridge", new double[]{0.16, 0.92},
+                "Mini-Fridge", new double[]{0.22, 0.93},
                 "Bed", new double[]{0.32, 0.88},
                 "Door", new double[]{0.92, 0.91},
                 "Desk & Laptop", new double[]{0.78, 0.82},
@@ -1389,7 +1390,13 @@ public class GameWindow extends JFrame {
             setBorder(BorderFactory.createLineBorder(new Color(62, 72, 96)));
 
             for (String period : List.of("Morning", "Afternoon", "Night")) {
-                bedroomBackgrounds.put(period, loadImage("assets/backgrounds/" + period + ".png"));
+                BufferedImage background = loadImage("assets/backgrounds/" + period + "F.jpg");
+                if (background != null && background.getWidth() == 2048 && background.getHeight() == 2048) {
+                    // The shared crop removes the margins around the room in the square exports.
+                    background = background.getSubimage(BEDROOM_ART_BOUNDS.x, BEDROOM_ART_BOUNDS.y,
+                            BEDROOM_ART_BOUNDS.width, BEDROOM_ART_BOUNDS.height);
+                }
+                bedroomBackgrounds.put(period, background);
             }
 
             spritePanel = new ScaledImagePanel(null, "Character art unavailable");
@@ -1494,6 +1501,9 @@ public class GameWindow extends JFrame {
         }
 
         void updateState(BufferedImage sprite, String mood, String period) {
+            if ((bedroomBackgrounds.get(currentPeriod) == null) != (bedroomBackgrounds.get(period) == null)) {
+                revalidate();
+            }
             this.currentPeriod = period;
             spritePanel.setImage(sprite, "Mood: " + capitalize(mood));
             repaint();
@@ -1508,15 +1518,19 @@ public class GameWindow extends JFrame {
             }
 
             Rectangle room = roomBounds();
-            placeRoomButton(bedButton, room, 0.25, 0.64);
+            if (bedroomBackgrounds.get(currentPeriod) != null) {
+                placeRoomButton(fridgeButton, room, 0.11, 0.83);
+            } else {
+                placeRoomButton(fridgeButton, room, 0.11, 0.34);
+            }
+            placeRoomButton(bedButton, room, 0.30, 0.64);
             placeRoomButton(deskButton, room, 0.81, 0.53);
             placeRoomButton(doorButton, room, 0.96, 0.36);
 
-            // The fridge and phone aren't drawn in the bedroom; group them below it.
-            int actionWidth = Math.max(116, fridgeButton.getPreferredSize().width);
+            // The phone is still a separate action because it isn't drawn in the room.
+            int actionWidth = Math.max(116, phoneButton.getPreferredSize().width);
             int actionY = h - CONTROL_HEIGHT - 10;
-            fridgeButton.setBounds(w / 2 - actionWidth - 5, actionY, actionWidth, CONTROL_HEIGHT);
-            phoneButton.setBounds(w / 2 + 5, actionY, actionWidth, CONTROL_HEIGHT);
+            phoneButton.setBounds((w - actionWidth) / 2, actionY, actionWidth, CONTROL_HEIGHT);
 
             positionCharacter();
         }
