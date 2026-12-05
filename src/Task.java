@@ -1,3 +1,5 @@
+import java.util.Map;
+
 public abstract class Task {
 
     private final String name;
@@ -23,6 +25,11 @@ public abstract class Task {
     }
 
     protected abstract String apply(Player player, int hourNow);
+
+    // Fixed effects applied before the game charges time-based drain.
+    public Map<Stat, Integer> directStatChanges(int hourNow) {
+        return Map.of();
+    }
 
     public int cost(int hourNow) {
         return hours;

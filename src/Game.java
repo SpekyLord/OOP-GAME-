@@ -1,3 +1,5 @@
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 
@@ -51,6 +53,29 @@ public class Game {
         return MAX_ACTION_POINTS;
     }
 
+    record ActionPreview(int hours, boolean overnight, boolean nextMorning,
+            boolean immediateBurnout, Map<Stat, Integer> statChanges) {}
+
+    ActionPreview previewAction(Task task) {
+        TaskTiming timing = timingFor(task);
+        Map<Stat, Integer> directChanges = task.directStatChanges(hour);
+        boolean immediateBurnout = !isOver() && Player.clampStatValue(
+                (long) player.get(Stat.SANITY) + directChanges.getOrDefault(Stat.SANITY, 0)) == 0;
+        double drainFactor = task.drainFactor();
+        Map<Stat, Integer> statChanges = new EnumMap<>(Stat.class);
+        for (Stat stat : Stat.values()) {
+            int before = player.get(stat);
+            int afterTask = Player.clampStatValue((long) before + directChanges.getOrDefault(stat, 0));
+            int drain = immediateBurnout ? 0 : timeDrain(stat, timing.hoursElapsed(), drainFactor);
+            int netChange = Player.clampStatValue((long) afterTask - drain) - before;
+            if (netChange != 0) {
+                statChanges.put(stat, netChange);
+            }
+        }
+        return new ActionPreview(immediateBurnout ? 0 : timing.hoursElapsed(), timing.overnight(),
+                timing.overnight() && day < TOTAL_DAYS, immediateBurnout, Map.copyOf(statChanges));
+    }
+
     public String run(Task task) throws TaskBlockedException {
         if (isOver()) {
             throw new IllegalStateException("The game has already ended.");
@@ -62,15 +87,11 @@ public class Game {
             throw new TaskBlockedException(codeTask.getName() + " is already completed and cannot be chosen again.");
         }
 
-        boolean sleepsOvernight = task.isSleep() && hour >= NOON;
-        int hoursUntilMidnight = MIDNIGHT - hour;
-        int hoursToAdvance = sleepsOvernight
-                ? hoursUntilMidnight
-                : Math.min(task.cost(hour), hoursUntilMidnight);
+        TaskTiming timing = timingFor(task);
         double drainFactor = task.drainFactor();
         int apCost = task.actionPointCost();
         int apRestore = task.actionPointRestore(hour);
-        if (hoursToAdvance < 0 || !Double.isFinite(drainFactor) || drainFactor < 0 || drainFactor > 1) {
+        if (timing.hoursToAdvance() < 0 || !Double.isFinite(drainFactor) || drainFactor < 0 || drainFactor > 1) {
             throw new IllegalArgumentException("Task cost must be nonnegative and its drain factor must be between 0 and 1.");
         }
         if (apCost < 0 || apRestore < 0) {
@@ -90,16 +111,21 @@ public class Game {
 
         actionPoints = Math.min(MAX_ACTION_POINTS, Math.max(0, actionPoints - apCost + apRestore));
 
-        // After the final midnight, the break is over, so there are no more overnight hours.
-        int hoursToDrain = hoursToAdvance;
-        if (sleepsOvernight && day < TOTAL_DAYS) {
-            hoursToDrain += STARTING_HOUR;
-        }
-        drainStats(hoursToDrain, drainFactor);
-
-        advanceClock(hoursToAdvance);
+        drainStats(timing.hoursElapsed(), drainFactor);
+        advanceClock(timing.hoursToAdvance());
         bathroomPending = !isOver() && random.nextInt(100) < BATHROOM_CHANCE_PERCENT;
         return message;
+    }
+
+    private record TaskTiming(int hoursToAdvance, int hoursElapsed, boolean overnight) {}
+
+    private TaskTiming timingFor(Task task) {
+        boolean overnight = task.isSleep() && hour >= NOON;
+        int hoursUntilMidnight = MIDNIGHT - hour;
+        int hoursToAdvance = overnight ? hoursUntilMidnight : Math.min(task.cost(hour), hoursUntilMidnight);
+        // Overnight sleep includes the hours after midnight except on the last day of the break.
+        int hoursElapsed = overnight && day < TOTAL_DAYS ? hoursToAdvance + STARTING_HOUR : hoursToAdvance;
+        return new TaskTiming(hoursToAdvance, hoursElapsed, overnight);
     }
 
     private void advanceClock(int hoursElapsed) {
@@ -116,9 +142,21 @@ public class Game {
     }
 
     private void drainStats(int hoursElapsed, double drainFactor) {
-        player.change(Stat.HUNGER, -(int) Math.round(hoursElapsed * drainFactor));
-        player.change(Stat.HYDRATION, -(int) Math.round(hoursElapsed * drainFactor * 2));
-        player.change(Stat.ENERGY, -(int) Math.round(hoursElapsed * drainFactor * 2));
+        for (Stat stat : Stat.values()) {
+            int drain = timeDrain(stat, hoursElapsed, drainFactor);
+            if (drain != 0) {
+                player.change(stat, -drain);
+            }
+        }
+    }
+
+    private static int timeDrain(Stat stat, int hoursElapsed, double drainFactor) {
+        int pointsPerHour = switch (stat) {
+            case HUNGER -> 1;
+            case HYDRATION, ENERGY -> 2;
+            case MOTIVATION, SANITY -> 0;
+        };
+        return (int) Math.round(hoursElapsed * drainFactor * pointsPerHour);
     }
 
     public String period() {

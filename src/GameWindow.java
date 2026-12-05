@@ -122,13 +122,14 @@ public class GameWindow extends JFrame {
     private CardLayout centerCards;
     private JPanel centerPanel;
     private BedroomPanel bedroomPanel;
+    private AssignmentChecklist assignmentChecklist;
     private JPanel endingContainer;
 
     public GameWindow() {
         super("OOP-GAME — Sem Break Survival");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setMinimumSize(new Dimension(940, 700));
-        setPreferredSize(new Dimension(1060, 760));
+        setUndecorated(true);
+        setResizable(false);
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowOpened(WindowEvent event) {
@@ -146,8 +147,7 @@ public class GameWindow extends JFrame {
         initComponents();
         startNewGame();
 
-        pack();
-        setLocationRelativeTo(null);
+        setBounds(getGraphicsConfiguration().getBounds());
     }
 
     private void loadCharacterSprites() {
@@ -224,11 +224,19 @@ public class GameWindow extends JFrame {
         muteButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         muteButton.addActionListener(e -> soundtrack.setMuted(muteButton.isSelected()));
 
+        JButton exitButton = new JButton("Exit Game");
+        exitButton.setBackground(BG_CARD);
+        exitButton.setForeground(TEXT_LIGHT);
+        exitButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        exitButton.addActionListener(e -> dispose());
+
         rightHeader.add(apLabel);
         rightHeader.add(workLabel);
         rightHeader.add(muteButton);
         rightHeader.add(Box.createHorizontalStrut(8));
         rightHeader.add(newGameButton);
+        rightHeader.add(Box.createHorizontalStrut(8));
+        rightHeader.add(exitButton);
 
         headerRow.add(dayClockLabel, BorderLayout.WEST);
         headerRow.add(rightHeader, BorderLayout.EAST);
@@ -269,10 +277,22 @@ public class GameWindow extends JFrame {
         centerPanel.setBorder(new EmptyBorder(0, 14, 0, 14));
 
         bedroomPanel = new BedroomPanel();
+        assignmentChecklist = new AssignmentChecklist(loadImage("assets/ui/Checklist.jpg"));
+        JPanel checklistRail = new JPanel();
+        checklistRail.setOpaque(false);
+        checklistRail.setLayout(new BoxLayout(checklistRail, BoxLayout.Y_AXIS));
+        checklistRail.add(assignmentChecklist);
+        checklistRail.add(Box.createVerticalGlue());
+
+        JPanel roomCard = new JPanel(new BorderLayout(14, 0));
+        roomCard.setOpaque(false);
+        roomCard.add(checklistRail, BorderLayout.WEST);
+        roomCard.add(bedroomPanel, BorderLayout.CENTER);
+
         endingContainer = new JPanel(new BorderLayout());
         endingContainer.setBackground(BG_PANEL);
 
-        centerPanel.add(bedroomPanel, CARD_ROOM);
+        centerPanel.add(roomCard, CARD_ROOM);
         centerPanel.add(endingContainer, CARD_ENDING);
         return centerPanel;
     }
@@ -323,6 +343,7 @@ public class GameWindow extends JFrame {
         game = new Game();
         completedAssignmentIds.clear();
         buildTaskMenus();
+        assignmentChecklist.setAssignments(subjectAssignments);
         logArea.setText("");
         appendLog("Day 1 begins at 08:00. Survive 5 days, complete all 10 assignments, and keep all stats >= 50!");
         appendLog("You get 8 Action Points (AP) per day. Most actions cost 1 AP; naps restore +2 AP and overnight sleep refills AP.");
@@ -478,10 +499,8 @@ public class GameWindow extends JFrame {
 
                 for (CodeTask assignment : assignments) {
                     boolean done = completedAssignmentIds.contains(assignment.getAssignmentId());
-                    String label = done
-                            ? assignment.getName() + " [Completed]"
-                            : assignment.getName() + " [" + assignment.actionPointCost() + " AP]";
-                    JMenuItem item = new JMenuItem(label);
+                    JMenuItem item = done ? new JMenuItem(assignment.getName() + " [Completed]")
+                            : createActionMenuItem(assignment);
                     if (done) {
                         item.setEnabled(false);
                     } else {
@@ -496,7 +515,7 @@ public class GameWindow extends JFrame {
             }
         } else {
             for (Task task : tasks) {
-                JMenuItem item = new JMenuItem(formatTaskMenuLabel(task));
+                JMenuItem item = createActionMenuItem(task);
                 ImageIcon icon = taskIcons.get(task.getName());
                 if (icon != null) {
                     item.setIcon(icon);
@@ -537,20 +556,47 @@ public class GameWindow extends JFrame {
         popup.show(sourceButton, menuX - sourceButton.getX(), menuY - sourceButton.getY());
     }
 
-    private String formatTaskMenuLabel(Task task) {
-        if (task.isSleep()) {
-            return game.getHour() < 12
-                    ? "Take a 2h Nap (0 AP, +2 AP — stays on Day " + game.getDay() + ")"
-                    : "Sleep Overnight (0 AP, refills AP — wakes Day " + (game.getDay() < 5 ? game.getDay() + 1 : 5) + " / ends break)";
+    private JMenuItem createActionMenuItem(Task task) {
+        Game.ActionPreview preview = game.previewAction(task);
+        String title = task.isSleep() ? (preview.overnight() ? "Sleep Overnight" : "Take a Nap")
+                : task.getName().replaceFirst("\\s*\\(\\d+h\\)$", "");
+        String cost = preview.hours() + "h · " + task.actionPointCost() + " AP";
+        if (preview.immediateBurnout()) {
+            cost = "Burnout ends the game";
+        } else if (preview.overnight()) {
+            cost = preview.nextMorning() ? "Until 08:00 next day · 0 AP · Refills AP" : "Until break ends · 0 AP";
+        } else if (task.actionPointRestore(game.getHour()) > 0) {
+            cost += " · Restores up to " + task.actionPointRestore(game.getHour()) + " AP";
         }
-        int apCost = task.actionPointCost();
-        if (task instanceof CodeTask codeTask) {
-            String status = completedAssignmentIds.contains(codeTask.getAssignmentId())
-                    ? "Done"
-                    : "Puzzle";
-            return task.getName() + " [" + status + " | " + apCost + " AP]";
+
+        List<String> plainEffects = new ArrayList<>();
+        List<String> coloredEffects = new ArrayList<>();
+        for (Stat stat : Stat.values()) {
+            int change = preview.statChanges().getOrDefault(stat, 0);
+            if (change == 0) {
+                continue;
+            }
+            String effect = (change > 0 ? "+" : "−") + Math.abs(change) + " " + statDisplayName(stat);
+            plainEffects.add(effect);
+            coloredEffects.add("<font color='" + (change > 0 ? "#14634b" : "#902333") + "'>"
+                    + escapeHtml(effect) + "</font>");
         }
-        return task.getName() + " [" + apCost + " AP]";
+        if (task instanceof CodeTask) {
+            String note = "Sanity and motivation vary by answers";
+            plainEffects.add(note);
+            coloredEffects.add(note);
+        }
+        if (plainEffects.isEmpty()) {
+            plainEffects.add("No stat change");
+            coloredEffects.add("No stat change");
+        }
+
+        JMenuItem item = new JMenuItem("<html><b>" + escapeHtml(title) + "</b> <small>· "
+                + escapeHtml(cost) + "</small><br><small>Net: " + String.join(" &nbsp;·&nbsp; ", coloredEffects)
+                + "</small></html>");
+        item.setActionCommand(task.getName());
+        item.getAccessibleContext().setAccessibleName(title + ". " + cost + ". " + String.join(", ", plainEffects));
+        return item;
     }
 
     private void executeTask(Task task, String areaKey) {
@@ -967,6 +1013,7 @@ public class GameWindow extends JFrame {
         int workDone = player.getWorkDone();
         workLabel.setText("Assignments: " + workDone + " / 10");
         workLabel.setForeground(workDone >= 10 ? HEALTHY_GREEN : WARN_AMBER);
+        assignmentChecklist.refresh(player);
 
         for (Stat stat : Stat.values()) {
             int val = player.get(stat);

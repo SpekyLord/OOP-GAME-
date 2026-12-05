@@ -12,6 +12,8 @@ public class GameTest {
         bathroomTripUsesTimeButNoActionPoints();
         holdingItKeepsTimeAndApButCostsStats();
         lateBathroomTripRollsOverAndCanEndTheBreak();
+        waterPreviewIncludesTimeDrainAndStatCap();
+        sleepPreviewHandlesNapAndOvernight();
     }
 
     private static void drinkWaterRestoresHydration() throws TaskBlockedException {
@@ -144,6 +146,39 @@ public class GameTest {
                 return 0;
             }
         });
+    }
+
+    private static void waterPreviewIncludesTimeDrainAndStatCap() throws TaskBlockedException {
+        Game game = new Game(new Random(0));
+        Task water = PhysiologicalTask.drinkWater();
+        Game.ActionPreview normal = game.previewAction(water);
+        assert normal.hours() == 1;
+        assert normal.statChanges().get(Stat.HYDRATION) == 18;
+        assert normal.statChanges().get(Stat.HUNGER) == -1;
+        assert normal.statChanges().get(Stat.ENERGY) == -2;
+        assert game.getPlayer().get(Stat.HYDRATION) == 70 : "Preview must be read-only";
+        assert game.getHour() == 8;
+
+        game.getPlayer().change(Stat.HYDRATION, 25);
+        Game.ActionPreview nearFull = game.previewAction(water);
+        assert nearFull.statChanges().get(Stat.HYDRATION) == 3;
+        game.run(water);
+        assert game.getPlayer().get(Stat.HYDRATION) == 98;
+    }
+
+    private static void sleepPreviewHandlesNapAndOvernight() throws TaskBlockedException {
+        Game game = new Game(new Random(0));
+        SleepTask sleep = new SleepTask();
+        Game.ActionPreview nap = game.previewAction(sleep);
+        assert !nap.overnight() && nap.hours() == 2;
+        assert nap.statChanges().get(Stat.ENERGY) == 24;
+
+        advanceToHour(game, 12);
+        Game.ActionPreview overnight = game.previewAction(sleep);
+        assert overnight.overnight() && overnight.nextMorning() && overnight.hours() == 20;
+        int energyBefore = game.getPlayer().get(Stat.ENERGY);
+        game.run(sleep);
+        assert game.getPlayer().get(Stat.ENERGY) - energyBefore == overnight.statChanges().get(Stat.ENERGY);
     }
 
     private static Task waitTask(int hours) {

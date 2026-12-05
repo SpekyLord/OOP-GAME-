@@ -24,14 +24,17 @@ public class Player {
 
     public void change(Stat stat, int delta) {
         long updatedValue = (long) get(stat) + delta;
+        stats.put(stat, clampStatValue(updatedValue));
+    }
 
+    static int clampStatValue(long updatedValue) {
         if (updatedValue < MIN_STAT_VALUE) {
-            updatedValue = MIN_STAT_VALUE;
-        } else if (updatedValue > MAX_STAT_VALUE) {
-            updatedValue = MAX_STAT_VALUE;
+            return MIN_STAT_VALUE;
         }
-
-        stats.put(stat, (int) updatedValue);
+        if (updatedValue > MAX_STAT_VALUE) {
+            return MAX_STAT_VALUE;
+        }
+        return (int) updatedValue;
     }
 
     public boolean completeWork(String assignmentId) {

@@ -15,6 +15,7 @@ Art by Jules. The character art, bedroom backgrounds, ending illustrations, and 
 | `MorningF.jpg`, `AfternoonF.jpg`, `NightF.jpg` | `backgrounds/` | Bedroom with the fridge by time of day |
 | `BSCS.mp4` | `characters/BSCS.mp4` | Full-body character clip reserved for future use |
 | `Notif.png` | `ui/Notif.png` | Bathroom notification |
+| `Checklist.jpg` | `ui/Checklist.jpg` | In-game assignment checklist |
 
 The kitchen folder in the archive was empty.
 

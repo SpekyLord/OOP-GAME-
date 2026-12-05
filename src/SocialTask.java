@@ -6,21 +6,28 @@
  * Examples: Chat with friends (good for mood), Doomscroll reels (fun but drains sanity/energy).
  */
 
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
 
 public class SocialTask extends Task {
 
-    private final EnumMap<Stat, Integer> effects;
+    private final Map<Stat, Integer> effects;
     private final String completionMessage;
 
     public SocialTask(String name, int hours, Map<Stat, Integer> effects, String completionMessage) {
         super(Objects.requireNonNull(name, "name"), hours, true);
         Objects.requireNonNull(effects, "effects");
-        this.effects = new EnumMap<>(Stat.class);
-        this.effects.putAll(effects);
+        EnumMap<Stat, Integer> fixedEffects = new EnumMap<>(Stat.class);
+        fixedEffects.putAll(effects);
+        this.effects = Collections.unmodifiableMap(fixedEffects);
         this.completionMessage = Objects.requireNonNull(completionMessage, "completionMessage");
+    }
+
+    @Override
+    public Map<Stat, Integer> directStatChanges(int hourNow) {
+        return effects;
     }
 
     @Override

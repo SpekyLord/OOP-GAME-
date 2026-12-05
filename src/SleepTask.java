@@ -7,6 +7,8 @@
  *           Stats drain slowly while asleep (low drainFactor). isSleep() returns true.
  */
 
+import java.util.Map;
+
 public class SleepTask extends Task {
 
     private static final int NOON = 12;
@@ -14,6 +16,9 @@ public class SleepTask extends Task {
     private static final int NAP_HOURS = 2;
     private static final int NAP_AP_RESTORE = 2;
     private static final double SLEEP_DRAIN_FACTOR = 0.25;
+    private static final Map<Stat, Integer> NAP_EFFECTS = Map.of(Stat.ENERGY, 25, Stat.SANITY, 5);
+    private static final Map<Stat, Integer> OVERNIGHT_EFFECTS =
+            Map.of(Stat.ENERGY, 75, Stat.SANITY, 10, Stat.MOTIVATION, 5);
 
     public SleepTask() {
         this("Nap / Sleep");
@@ -52,15 +57,16 @@ public class SleepTask extends Task {
     }
 
     @Override
+    public Map<Stat, Integer> directStatChanges(int hourNow) {
+        return hourNow < NOON ? NAP_EFFECTS : OVERNIGHT_EFFECTS;
+    }
+
+    @Override
     protected String apply(Player player, int hourNow) {
+        directStatChanges(hourNow).forEach(player::change);
         if (hourNow < NOON) {
-            player.change(Stat.ENERGY, 25);
-            player.change(Stat.SANITY, 5);
             return "Took a 2-hour daytime nap (+25 Energy, +5 Sanity, +2 AP).";
         }
-        player.change(Stat.ENERGY, 75);
-        player.change(Stat.SANITY, 10);
-        player.change(Stat.MOTIVATION, 5);
         return "Slept through the night until morning (+75 Energy, +10 Sanity, +5 Motivation, AP refilled).";
     }
 }
