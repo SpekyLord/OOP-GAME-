@@ -9,10 +9,10 @@
 ## Checklist
 
 - [ ] Confirm the engine result contract with Francis and the `Asker` contract with Mesiah.
-- [ ] Launch `GameWindow` from `Main` on Swing’s event dispatch thread.
-- [ ] Build the bedroom controls, action menus, five stat bars, day and clock display, and game log.
-- [ ] Wire the first recovery action and verify that the clock, bar, and log reflect what the engine returns.
-- [ ] Connect puzzle and bathroom dialogs, cancellation, blocked action feedback, and the three ending screens.
+- [x] Launch `GameWindow` from `Main` on Swing’s event dispatch thread.
+- [x] Build the bedroom controls, action menus, five stat bars, day and clock display, and game log.
+- [x] Wire the first recovery action and verify that the clock, bar, and log reflect what the engine returns.
+- [x] Connect puzzle and bathroom dialogs, cancellation, blocked action feedback, and the three ending screens.
 - [ ] Display the imported character expressions and ending artwork at the correct aspect ratio. Use a text panel for ANOTHER DAY and a fallback for missing images.
 - [ ] Play through the GUI from launch to an ending. Send Jules the results and point out the screens to capture for the report.
 - [ ] Prepare my own reflection and self/peer evaluation. Rehearse my speaking part and questions about my contribution.

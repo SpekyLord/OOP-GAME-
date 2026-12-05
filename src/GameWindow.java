@@ -12,3 +12,1395 @@
  *            the random bathroom pop-up, blocked tasks (TaskBlockedException) and the ending.
  * Talks to:  Game, Task and subclasses, Ending, TaskBlockedException.
  */
+
+import javax.imageio.ImageIO;
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.ButtonGroup;
+import javax.swing.ImageIcon;
+import javax.swing.JButton;
+import javax.swing.JDialog;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JProgressBar;
+import javax.swing.JRadioButton;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.SwingConstants;
+import javax.swing.Timer;
+import javax.swing.border.EmptyBorder;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Color;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.GradientPaint;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.GridLayout;
+import java.awt.RenderingHints;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
+
+public class GameWindow extends JFrame {
+
+    private static final String CARD_ROOM = "ROOM";
+    private static final String CARD_ENDING = "ENDING";
+
+    private static final Color BG_DARK = new Color(24, 28, 38);
+    private static final Color BG_PANEL = new Color(34, 40, 54);
+    private static final Color BG_CARD = new Color(43, 50, 68);
+    private static final Color TEXT_LIGHT = new Color(238, 242, 248);
+    private static final Color TEXT_MUTED = new Color(176, 185, 202);
+    private static final Color ACCENT_BLUE = new Color(92, 164, 242);
+    private static final Color HEALTHY_GREEN = new Color(72, 187, 120);
+    private static final Color WARN_AMBER = new Color(236, 173, 56);
+    private static final Color DANGER_RED = new Color(224, 82, 82);
+
+    private Game game;
+    private final Map<Stat, JProgressBar> statBars = new EnumMap<>(Stat.class);
+    private final Map<String, List<Task>> taskMenus = new LinkedHashMap<>();
+    private final Map<String, BufferedImage> characterSprites = new LinkedHashMap<>();
+    private final Map<String, BufferedImage> itemSprites = new LinkedHashMap<>();
+    private final Map<String, ImageIcon> taskIcons = new HashMap<>();
+    private final Set<String> completedAssignmentIds = new HashSet<>();
+
+    private JLabel dayClockLabel;
+    private JLabel workLabel;
+    private JLabel moodLabel;
+    private JTextArea logArea;
+    private CardLayout centerCards;
+    private JPanel centerPanel;
+    private BedroomPanel bedroomPanel;
+    private JPanel endingContainer;
+
+    public GameWindow() {
+        super("OOP-GAME — Sem Break Survival");
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setMinimumSize(new Dimension(940, 700));
+        setPreferredSize(new Dimension(1060, 760));
+
+        loadCharacterSprites();
+        loadItemSprites();
+        initComponents();
+        startNewGame();
+
+        pack();
+        setLocationRelativeTo(null);
+    }
+
+    private void loadCharacterSprites() {
+        String[] moods = {"happy", "sad", "tired", "stressed", "burnout"};
+        Map<String, BufferedImage> rawSprites = new LinkedHashMap<>();
+        for (String mood : moods) {
+            rawSprites.put(mood, loadImage("assets/characters/" + mood + ".png"));
+        }
+        characterSprites.putAll(cropCharacterMargins(rawSprites));
+    }
+
+    private void loadItemSprites() {
+        Map<String, String> itemFiles = Map.of(
+                "coke", "assets/items/1.5 Coke.aseprite",
+                "mug", "assets/items/Coffee in a Mug.aseprite",
+                "coffee", "assets/items/Coffee.aseprite",
+                "laptop", "assets/items/Laptop.aseprite",
+                "notebook-english", "assets/items/Notebook(English).aseprite",
+                "notebook-math", "assets/items/Notebook(Math).aseprite",
+                "notebook-science", "assets/items/Notebook(Science).aseprite"
+        );
+        for (Map.Entry<String, String> entry : itemFiles.entrySet()) {
+            BufferedImage raw = loadAsepriteImage(entry.getValue());
+            itemSprites.put(entry.getKey(), cropToOpaqueBounds(raw, 2));
+        }
+    }
+
+    private void initComponents() {
+        setLayout(new BorderLayout(0, 8));
+        getContentPane().setBackground(BG_DARK);
+
+        add(buildNorthPanel(), BorderLayout.NORTH);
+        add(buildCenterPanel(), BorderLayout.CENTER);
+        add(buildSouthPanel(), BorderLayout.SOUTH);
+    }
+
+    private JPanel buildNorthPanel() {
+        JPanel north = new JPanel(new BorderLayout(0, 8));
+        north.setBackground(BG_PANEL);
+        north.setBorder(new EmptyBorder(10, 14, 10, 14));
+
+        JPanel headerRow = new JPanel(new BorderLayout(12, 0));
+        headerRow.setOpaque(false);
+
+        dayClockLabel = new JLabel("Day 1 of 5  |  08:00 (Morning)");
+        dayClockLabel.setFont(new Font("SansSerif", Font.BOLD, 17));
+        dayClockLabel.setForeground(TEXT_LIGHT);
+
+        JPanel rightHeader = new JPanel();
+        rightHeader.setOpaque(false);
+        rightHeader.setLayout(new BoxLayout(rightHeader, BoxLayout.X_AXIS));
+
+        workLabel = new JLabel("Assignments: 0 / 3");
+        workLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
+        workLabel.setForeground(WARN_AMBER);
+        workLabel.setBorder(new EmptyBorder(0, 0, 0, 14));
+
+        JButton newGameButton = new JButton("New Game");
+        newGameButton.setFocusPainted(false);
+        newGameButton.setBackground(BG_CARD);
+        newGameButton.setForeground(TEXT_LIGHT);
+        newGameButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        newGameButton.addActionListener(e -> confirmNewGame());
+
+        rightHeader.add(workLabel);
+        rightHeader.add(newGameButton);
+
+        headerRow.add(dayClockLabel, BorderLayout.WEST);
+        headerRow.add(rightHeader, BorderLayout.EAST);
+
+        JPanel barsPanel = new JPanel(new GridLayout(1, 5, 10, 0));
+        barsPanel.setOpaque(false);
+
+        for (Stat stat : Stat.values()) {
+            JPanel statBox = new JPanel(new BorderLayout(0, 4));
+            statBox.setOpaque(false);
+
+            JLabel label = new JLabel(statDisplayName(stat), SwingConstants.LEFT);
+            label.setFont(new Font("SansSerif", Font.BOLD, 12));
+            label.setForeground(TEXT_MUTED);
+
+            JProgressBar bar = new JProgressBar(0, 100);
+            bar.setStringPainted(true);
+            bar.setFont(new Font("SansSerif", Font.BOLD, 12));
+            bar.setBackground(BG_DARK);
+            bar.setBorder(BorderFactory.createLineBorder(new Color(62, 72, 96)));
+            bar.setPreferredSize(new Dimension(120, 22));
+
+            statBars.put(stat, bar);
+            statBox.add(label, BorderLayout.NORTH);
+            statBox.add(bar, BorderLayout.CENTER);
+            barsPanel.add(statBox);
+        }
+
+        north.add(headerRow, BorderLayout.NORTH);
+        north.add(barsPanel, BorderLayout.CENTER);
+        return north;
+    }
+
+    private JPanel buildCenterPanel() {
+        centerCards = new CardLayout();
+        centerPanel = new JPanel(centerCards);
+        centerPanel.setBackground(BG_DARK);
+        centerPanel.setBorder(new EmptyBorder(0, 14, 0, 14));
+
+        bedroomPanel = new BedroomPanel();
+        endingContainer = new JPanel(new BorderLayout());
+        endingContainer.setBackground(BG_PANEL);
+
+        centerPanel.add(bedroomPanel, CARD_ROOM);
+        centerPanel.add(endingContainer, CARD_ENDING);
+        return centerPanel;
+    }
+
+    private JPanel buildSouthPanel() {
+        JPanel south = new JPanel(new BorderLayout(0, 4));
+        south.setBackground(BG_PANEL);
+        south.setBorder(new EmptyBorder(8, 14, 12, 14));
+
+        JLabel logHeader = new JLabel("Activity Log");
+        logHeader.setFont(new Font("SansSerif", Font.BOLD, 12));
+        logHeader.setForeground(TEXT_MUTED);
+
+        logArea = new JTextArea(6, 60);
+        logArea.setEditable(false);
+        logArea.setLineWrap(true);
+        logArea.setWrapStyleWord(true);
+        logArea.setFont(new Font("Monospaced", Font.PLAIN, 12));
+        logArea.setBackground(new Color(18, 22, 30));
+        logArea.setForeground(TEXT_LIGHT);
+        logArea.setBorder(new EmptyBorder(6, 8, 6, 8));
+
+        JScrollPane scrollPane = new JScrollPane(logArea);
+        scrollPane.setBorder(BorderFactory.createLineBorder(new Color(55, 64, 86)));
+        scrollPane.setPreferredSize(new Dimension(800, 130));
+
+        south.add(logHeader, BorderLayout.NORTH);
+        south.add(scrollPane, BorderLayout.CENTER);
+        return south;
+    }
+
+    private void confirmNewGame() {
+        if (game != null && !game.isOver()) {
+            int choice = JOptionPane.showConfirmDialog(
+                    this,
+                    "Restart the 5-day sem break from Day 1?",
+                    "New Game",
+                    JOptionPane.YES_NO_OPTION
+            );
+            if (choice != JOptionPane.YES_OPTION) {
+                return;
+            }
+        }
+        startNewGame();
+    }
+
+    private void startNewGame() {
+        game = new Game();
+        completedAssignmentIds.clear();
+        buildTaskMenus();
+        logArea.setText("");
+        appendLog("Day 1 begins at 08:00. Survive 5 days, complete at least 3 assignments, and keep all stats >= 50!");
+        appendLog("Click any room object (Bed, Desk & Laptop, Mini-Fridge, Phone, Door) to act.");
+        bedroomPanel.moveTo("Center", false);
+        centerCards.show(centerPanel, CARD_ROOM);
+        refreshUI();
+    }
+
+    private void buildTaskMenus() {
+        taskMenus.clear();
+        taskIcons.clear();
+
+        // Pass our modal Swing dialog handler as CodeTask.Asker so CodeTask stays free of Swing code.
+        CodeTask.Asker dialogAsker = this::askCodeQuestion;
+
+        taskMenus.put("Bed", List.of(
+                new SleepTask("Nap / Sleep")
+        ));
+
+        Task drinkWater = PhysiologicalTask.drinkWater();
+        Task icedCoffee = PhysiologicalTask.drinkCoffee();
+        Task mugCoffee = PhysiologicalTask.drinkHotCoffee();
+        Task cola = PhysiologicalTask.drinkCola();
+        Task leftovers = PhysiologicalTask.eatLeftovers();
+
+        registerTaskIcon(icedCoffee, "coffee");
+        registerTaskIcon(mugCoffee, "mug");
+        registerTaskIcon(cola, "coke");
+
+        taskMenus.put("Mini-Fridge", List.of(
+                drinkWater,
+                icedCoffee,
+                mugCoffee,
+                cola,
+                leftovers
+        ));
+
+        taskMenus.put("Phone", List.of(
+                PhysiologicalTask.orderFoodOnline(),
+                SocialTask.chatWithFriends(),
+                SocialTask.doomscrollReels()
+        ));
+
+        taskMenus.put("Door", List.of(
+                PhysiologicalTask.stepOutside()
+        ));
+
+        Task lab1 = new CodeTask("oop-lab-1", "CS-101: OOP Fundamentals (2h)", 2, dialogAsker);
+        Task lab2 = new CodeTask("oop-lab-2", "CS-102: Inheritance & Polymorphism (2h)", 2, dialogAsker);
+        Task lab3 = new CodeTask("oop-lab-3", "CS-103: Exception Handling (2h)", 2, dialogAsker);
+        Task lab4 = new CodeTask("oop-lab-4", "CS-104: Collections & Swing (2h)", 2, dialogAsker);
+
+        registerTaskIcon(lab1, "laptop");
+        registerTaskIcon(lab2, "notebook-english");
+        registerTaskIcon(lab3, "notebook-math");
+        registerTaskIcon(lab4, "notebook-science");
+
+        taskMenus.put("Desk & Laptop", List.of(lab1, lab2, lab3, lab4));
+    }
+
+    private void registerTaskIcon(Task task, String itemKey) {
+        BufferedImage sprite = itemSprites.get(itemKey);
+        if (sprite == null) {
+            return;
+        }
+        ImageIcon icon = createMenuIcon(sprite, 22);
+        if (icon != null) {
+            taskIcons.put(task.getName(), icon);
+        }
+    }
+
+    private static ImageIcon createMenuIcon(BufferedImage sprite, int size) {
+        if (sprite == null || sprite.getWidth() <= 0 || sprite.getHeight() <= 0) {
+            return null;
+        }
+        BufferedImage canvas = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g2 = canvas.createGraphics();
+        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        double scale = Math.min((double) size / sprite.getWidth(), (double) size / sprite.getHeight());
+        int drawW = Math.max(1, (int) Math.round(sprite.getWidth() * scale));
+        int drawH = Math.max(1, (int) Math.round(sprite.getHeight() * scale));
+        int x = (size - drawW) / 2;
+        int y = (size - drawH) / 2;
+        g2.drawImage(sprite, x, y, drawW, drawH, null);
+        g2.dispose();
+        return new ImageIcon(canvas);
+    }
+
+    private void showObjectMenu(String objectKey, JButton sourceButton) {
+        if (game.isOver()) {
+            return;
+        }
+        bedroomPanel.moveTo(objectKey, true);
+        List<Task> tasks = taskMenus.get(objectKey);
+        if (tasks == null || tasks.isEmpty()) {
+            return;
+        }
+
+        final boolean[] taskPicked = {false};
+        JPopupMenu popup = new JPopupMenu();
+        for (Task task : tasks) {
+            JMenuItem item = new JMenuItem(formatTaskMenuLabel(task));
+            ImageIcon icon = taskIcons.get(task.getName());
+            if (icon != null) {
+                item.setIcon(icon);
+            }
+            item.addActionListener(e -> {
+                taskPicked[0] = true;
+                executeTask(task, objectKey);
+            });
+            popup.add(item);
+        }
+        popup.addPopupMenuListener(new PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+                if (!taskPicked[0]) {
+                    bedroomPanel.scheduleReturnToCenter(250);
+                }
+            }
+
+            @Override
+            public void popupMenuCanceled(PopupMenuEvent e) {
+                if (!taskPicked[0]) {
+                    bedroomPanel.scheduleReturnToCenter(250);
+                }
+            }
+        });
+        popup.show(sourceButton, 0, sourceButton.getHeight());
+    }
+
+    private String formatTaskMenuLabel(Task task) {
+        if (task.isSleep()) {
+            return game.getHour() < 12
+                    ? "Take a 2h Nap (stays on Day " + game.getDay() + ")"
+                    : "Sleep Overnight (wakes Day " + (game.getDay() < 5 ? game.getDay() + 1 : 5) + " / ends break)";
+        }
+        if (task instanceof CodeTask codeTask) {
+            String status = completedAssignmentIds.contains(codeTask.getAssignmentId())
+                    ? " [Done]"
+                    : " [Puzzle]";
+            return task.getName() + status;
+        }
+        return task.getName();
+    }
+
+    private void executeTask(Task task, String areaKey) {
+        if (game.isOver()) {
+            return;
+        }
+
+        bedroomPanel.moveTo(areaKey, !(task instanceof CodeTask));
+        String stamp = String.format("[Day %d, %02d:00]", game.getDay(), game.getHour());
+        int workBefore = game.getPlayer().getWorkDone();
+        try {
+            String outcome = game.run(task);
+            if (task instanceof CodeTask codeTask && game.getPlayer().getWorkDone() > workBefore) {
+                completedAssignmentIds.add(codeTask.getAssignmentId());
+            }
+            appendLog(stamp + " " + outcome);
+            refreshUI();
+
+            // Engine flags a bathroom event after non-terminal tasks; resolve it before the next action.
+            if (!game.isOver() && game.bathroomUrge()) {
+                promptBathroomChoice();
+                refreshUI();
+            }
+
+            if (game.isOver()) {
+                showEndingScreen();
+            } else {
+                bedroomPanel.scheduleReturnToCenter(1100);
+            }
+        } catch (TaskBlockedException blocked) {
+            appendLog(stamp + " [BLOCKED] " + blocked.getMessage());
+            JOptionPane.showMessageDialog(
+                    this,
+                    blocked.getMessage(),
+                    "Action Blocked",
+                    JOptionPane.WARNING_MESSAGE
+            );
+            bedroomPanel.scheduleReturnToCenter(600);
+        } catch (IllegalStateException ex) {
+            appendLog(stamp + " [INFO] " + ex.getMessage());
+            JOptionPane.showMessageDialog(
+                    this,
+                    ex.getMessage(),
+                    "Notice",
+                    JOptionPane.INFORMATION_MESSAGE
+            );
+            bedroomPanel.scheduleReturnToCenter(600);
+        }
+    }
+
+    private void promptBathroomChoice() {
+        Object[] options = {"Go to Bathroom (Safe)", "Hold It In (-3 Motivation, -5 Sanity)"};
+        int choice = JOptionPane.showOptionDialog(
+                this,
+                "You suddenly need to use the bathroom!\nTake a quick break or keep pushing through?",
+                "Bathroom Break",
+                JOptionPane.DEFAULT_OPTION,
+                JOptionPane.QUESTION_MESSAGE,
+                null,
+                options,
+                options[0]
+        );
+
+        boolean goesToBathroom = (choice != 1);
+        game.bathroom(goesToBathroom);
+        if (goesToBathroom) {
+            appendLog("  -> Took a quick bathroom break (no stat penalty).");
+        } else {
+            appendLog("  -> Ignored the bathroom urge (-3 Motivation, -5 Sanity).");
+        }
+    }
+
+    private int askCodeQuestion(String question, String[] options) {
+        final int[] selectedIndex = {-1};
+
+        JDialog dialog = new JDialog(this, "Java Coding Puzzle", true);
+        dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        dialog.setLayout(new BorderLayout(10, 10));
+        dialog.getContentPane().setBackground(BG_PANEL);
+
+        JPanel content = new JPanel(new BorderLayout(10, 10));
+        content.setBackground(BG_PANEL);
+        content.setBorder(new EmptyBorder(14, 16, 14, 16));
+
+        JTextArea questionArea = new JTextArea(question);
+        questionArea.setEditable(false);
+        questionArea.setLineWrap(true);
+        questionArea.setWrapStyleWord(true);
+        questionArea.setFont(new Font("Monospaced", Font.PLAIN, 13));
+        questionArea.setBackground(BG_DARK);
+        questionArea.setForeground(TEXT_LIGHT);
+        questionArea.setBorder(new EmptyBorder(10, 10, 10, 10));
+
+        JScrollPane questionScroll = new JScrollPane(questionArea);
+        questionScroll.setPreferredSize(new Dimension(500, 140));
+        questionScroll.setBorder(BorderFactory.createLineBorder(new Color(70, 82, 108)));
+
+        JPanel optionsPanel = new JPanel();
+        optionsPanel.setLayout(new BoxLayout(optionsPanel, BoxLayout.Y_AXIS));
+        optionsPanel.setBackground(BG_PANEL);
+        optionsPanel.setBorder(new EmptyBorder(6, 4, 6, 4));
+
+        ButtonGroup group = new ButtonGroup();
+        JButton submitBtn = new JButton("Submit Answer");
+        submitBtn.setEnabled(false);
+
+        for (int i = 0; i < options.length; i++) {
+            final int optionIdx = i;
+            JRadioButton radio = new JRadioButton((i + 1) + ". " + options[i]);
+            radio.setOpaque(false);
+            radio.setForeground(TEXT_LIGHT);
+            radio.setFont(new Font("SansSerif", Font.PLAIN, 13));
+            radio.setFocusPainted(false);
+            radio.addActionListener(e -> {
+                selectedIndex[0] = optionIdx;
+                submitBtn.setEnabled(true);
+            });
+            group.add(radio);
+            optionsPanel.add(radio);
+            optionsPanel.add(Box.createVerticalStrut(6));
+        }
+
+        JPanel buttonBar = new JPanel();
+        buttonBar.setOpaque(false);
+        buttonBar.setLayout(new BoxLayout(buttonBar, BoxLayout.X_AXIS));
+
+        JButton cancelBtn = new JButton("Cancel Attempt");
+        cancelBtn.setBackground(BG_CARD);
+        cancelBtn.setForeground(TEXT_LIGHT);
+        cancelBtn.setFocusPainted(false);
+
+        submitBtn.setBackground(ACCENT_BLUE);
+        submitBtn.setForeground(Color.WHITE);
+        submitBtn.setFocusPainted(false);
+
+        submitBtn.addActionListener(e -> dialog.dispose());
+        cancelBtn.addActionListener(e -> {
+            selectedIndex[0] = -1;
+            dialog.dispose();
+        });
+
+        dialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                selectedIndex[0] = -1;
+                dialog.dispose();
+            }
+        });
+
+        buttonBar.add(Box.createHorizontalGlue());
+        buttonBar.add(cancelBtn);
+        buttonBar.add(Box.createHorizontalStrut(10));
+        buttonBar.add(submitBtn);
+
+        content.add(questionScroll, BorderLayout.NORTH);
+        content.add(optionsPanel, BorderLayout.CENTER);
+        content.add(buttonBar, BorderLayout.SOUTH);
+
+        dialog.setContentPane(content);
+        dialog.pack();
+        dialog.setMinimumSize(new Dimension(540, 340));
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+
+        return selectedIndex[0];
+    }
+
+    private void refreshUI() {
+        Player player = game.getPlayer();
+        String hourText = game.isOver() && game.getHour() == 24
+                ? "24:00 (Break Ended)"
+                : String.format("%02d:00 (%s)", game.getHour(), game.period());
+        dayClockLabel.setText("Day " + game.getDay() + " of 5  |  " + hourText);
+
+        int workDone = player.getWorkDone();
+        workLabel.setText("Assignments: " + workDone + " / 3");
+        workLabel.setForeground(workDone >= 3 ? HEALTHY_GREEN : WARN_AMBER);
+
+        for (Stat stat : Stat.values()) {
+            int val = player.get(stat);
+            JProgressBar bar = statBars.get(stat);
+            bar.setValue(val);
+            bar.setString(val + " / 100");
+            if (val >= 50) {
+                bar.setForeground(HEALTHY_GREEN);
+            } else if (val >= 25) {
+                bar.setForeground(WARN_AMBER);
+            } else {
+                bar.setForeground(DANGER_RED);
+            }
+        }
+
+        String mood = resolveMood(player);
+        moodLabel.setText("Mood: " + capitalize(mood));
+        bedroomPanel.updateState(characterSprites.get(mood), mood, game.period());
+    }
+
+    private void showEndingScreen() {
+        Ending ending = game.ending();
+        Player player = game.getPlayer();
+
+        appendLog("=== GAME OVER: " + ending.getTitle() + " ===");
+        appendLog(ending.getClosingText());
+
+        endingContainer.removeAll();
+        endingContainer.setBorder(new EmptyBorder(18, 22, 18, 22));
+
+        JPanel card = new JPanel(new BorderLayout(16, 12));
+        card.setBackground(BG_CARD);
+        card.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(85, 98, 130), 2),
+                new EmptyBorder(18, 22, 18, 22)
+        ));
+
+        JLabel title = new JLabel(ending.getTitle(), SwingConstants.CENTER);
+        title.setFont(new Font("SansSerif", Font.BOLD, 28));
+        title.setForeground(switch (ending) {
+            case GOOD -> HEALTHY_GREEN;
+            case NEUTRAL -> WARN_AMBER;
+            case BAD -> DANGER_RED;
+        });
+
+        // GOOD and BAD show imported ending artwork with preserved aspect ratio; NEUTRAL is text-only.
+        if (ending == Ending.GOOD || ending == Ending.BAD) {
+            String path = ending == Ending.GOOD
+                    ? "assets/endings/connected.png"
+                    : "assets/endings/burned-out.png";
+            BufferedImage art = loadImage(path);
+            ScaledImagePanel artPanel = new ScaledImagePanel(
+                    art,
+                    ending.getTitle() + " illustration unavailable (" + path + ")"
+            );
+            artPanel.setBackground(BG_DARK);
+            artPanel.setPreferredSize(new Dimension(480, 290));
+            card.add(artPanel, BorderLayout.CENTER);
+        } else {
+            JPanel neutralTextPanel = new JPanel();
+            neutralTextPanel.setBackground(BG_DARK);
+            neutralTextPanel.setLayout(new BoxLayout(neutralTextPanel, BoxLayout.Y_AXIS));
+            neutralTextPanel.setBorder(new EmptyBorder(36, 36, 36, 36));
+
+            JLabel subtitle = new JLabel("Neutral Ending — Deadlines Met, Balance Missed");
+            subtitle.setAlignmentX(CENTER_ALIGNMENT);
+            subtitle.setFont(new Font("SansSerif", Font.BOLD, 16));
+            subtitle.setForeground(WARN_AMBER);
+
+            JTextArea flavor = new JTextArea(
+                    ending.getClosingText() + "\n\n"
+                            + "You submitted at least 3 assignments before the end of the break, "
+                            + "but at least one of your wellbeing stats finished below 50.\n"
+                            + "Next time, make sure to rest, hydrate, eat, and protect your sanity too."
+            );
+            flavor.setEditable(false);
+            flavor.setLineWrap(true);
+            flavor.setWrapStyleWord(true);
+            flavor.setOpaque(false);
+            flavor.setForeground(TEXT_LIGHT);
+            flavor.setFont(new Font("SansSerif", Font.PLAIN, 15));
+            flavor.setMaximumSize(new Dimension(560, 180));
+
+            neutralTextPanel.add(Box.createVerticalGlue());
+            neutralTextPanel.add(subtitle);
+            neutralTextPanel.add(Box.createVerticalStrut(14));
+            neutralTextPanel.add(flavor);
+            neutralTextPanel.add(Box.createVerticalGlue());
+            card.add(neutralTextPanel, BorderLayout.CENTER);
+        }
+
+        JPanel bottomPanel = new JPanel(new BorderLayout(0, 10));
+        bottomPanel.setOpaque(false);
+
+        String reasonNote = switch (ending) {
+            case GOOD -> "All 5 stats finished at 50 or above and at least 3 assignments were completed.";
+            case NEUTRAL -> "Completed " + player.getWorkDone() + "/3 assignments, but at least one stat fell below 50.";
+            case BAD -> player.isBurnedOut()
+                    ? "Sanity dropped to 0 before the break ended."
+                    : "Finished only " + player.getWorkDone() + " of 3 required assignments.";
+        };
+
+        JLabel summary = new JLabel(
+                "<html><div style='text-align:center;'>"
+                        + escapeHtml(ending.getClosingText()) + "<br/>"
+                        + "<span style='color:#B0B9CA;'>" + escapeHtml(reasonNote)
+                        + " | Assignments: " + player.getWorkDone()
+                        + " | Hunger: " + player.get(Stat.HUNGER)
+                        + ", Hydration: " + player.get(Stat.HYDRATION)
+                        + ", Energy: " + player.get(Stat.ENERGY)
+                        + ", Motivation: " + player.get(Stat.MOTIVATION)
+                        + ", Sanity: " + player.get(Stat.SANITY)
+                        + "</span></div></html>",
+                SwingConstants.CENTER
+        );
+        summary.setFont(new Font("SansSerif", Font.PLAIN, 13));
+        summary.setForeground(TEXT_LIGHT);
+
+        JButton playAgainBtn = new JButton("Play Again");
+        playAgainBtn.setFont(new Font("SansSerif", Font.BOLD, 14));
+        playAgainBtn.setBackground(ACCENT_BLUE);
+        playAgainBtn.setForeground(Color.WHITE);
+        playAgainBtn.setFocusPainted(false);
+        playAgainBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        playAgainBtn.addActionListener(e -> startNewGame());
+
+        JPanel btnRow = new JPanel();
+        btnRow.setOpaque(false);
+        btnRow.add(playAgainBtn);
+
+        bottomPanel.add(summary, BorderLayout.CENTER);
+        bottomPanel.add(btnRow, BorderLayout.SOUTH);
+
+        card.add(title, BorderLayout.NORTH);
+        card.add(bottomPanel, BorderLayout.SOUTH);
+
+        endingContainer.add(card, BorderLayout.CENTER);
+        endingContainer.revalidate();
+        endingContainer.repaint();
+        centerCards.show(centerPanel, CARD_ENDING);
+    }
+
+    private String resolveMood(Player player) {
+        if (player.isBurnedOut() || player.get(Stat.SANITY) < 25) {
+            return "burnout";
+        }
+        if (player.get(Stat.SANITY) < 50 || (player.get(Stat.MOTIVATION) < 40 && player.get(Stat.ENERGY) < 50)) {
+            return "stressed";
+        }
+        if (player.get(Stat.ENERGY) < 35) {
+            return "tired";
+        }
+        if (player.get(Stat.MOTIVATION) < 45 || player.get(Stat.HUNGER) < 30 || player.get(Stat.HYDRATION) < 30) {
+            return "sad";
+        }
+        return "happy";
+    }
+
+    private static String statDisplayName(Stat stat) {
+        return switch (stat) {
+            case HUNGER -> "Hunger (Fed)";
+            case HYDRATION -> "Hydration";
+            case ENERGY -> "Energy";
+            case MOTIVATION -> "Motivation";
+            case SANITY -> "Sanity";
+        };
+    }
+
+    private static String capitalize(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        return Character.toUpperCase(text.charAt(0)) + text.substring(1);
+    }
+
+    private static String escapeHtml(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    private void appendLog(String line) {
+        logArea.append(line + "\n");
+        logArea.setCaretPosition(logArea.getDocument().getLength());
+    }
+
+    /**
+     * Trims transparent margins around each character PNG so the model fills its bounds
+     * cleanly and stays centered regardless of surrounding canvas padding.
+     */
+    private static Map<String, BufferedImage> cropCharacterMargins(Map<String, BufferedImage> rawSprites) {
+        Map<String, BufferedImage> cropped = new LinkedHashMap<>();
+        for (Map.Entry<String, BufferedImage> entry : rawSprites.entrySet()) {
+            cropped.put(entry.getKey(), cropToOpaqueBounds(entry.getValue(), 4));
+        }
+        return cropped;
+    }
+
+    private static BufferedImage cropToOpaqueBounds(BufferedImage img, int padding) {
+        if (img == null) {
+            return null;
+        }
+        int[] bounds = findOpaqueBounds(img);
+        if (bounds == null) {
+            return img;
+        }
+        int x1 = Math.max(0, bounds[0] - padding);
+        int y1 = Math.max(0, bounds[1] - padding);
+        int x2 = Math.min(img.getWidth() - 1, bounds[2] + padding);
+        int y2 = Math.min(img.getHeight() - 1, bounds[3] + padding);
+        return img.getSubimage(x1, y1, x2 - x1 + 1, y2 - y1 + 1);
+    }
+
+    private static int[] findOpaqueBounds(BufferedImage img) {
+        int minX = img.getWidth();
+        int minY = img.getHeight();
+        int maxX = -1;
+        int maxY = -1;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                int alpha = (img.getRGB(x, y) >>> 24) & 0xFF;
+                if (alpha > 24) {
+                    if (x < minX) minX = x;
+                    if (y < minY) minY = y;
+                    if (x > maxX) maxX = x;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        return maxX >= minX ? new int[]{minX, minY, maxX, maxY} : null;
+    }
+
+    private static Path resolveAssetPath(String relativePath) {
+        Path primary = Path.of(relativePath);
+        if (Files.exists(primary)) {
+            return primary;
+        }
+        Path fallback = Path.of("..", relativePath);
+        return Files.exists(fallback) ? fallback : null;
+    }
+
+    private static BufferedImage loadImage(String relativePath) {
+        Path target = resolveAssetPath(relativePath);
+        if (target == null) {
+            return null;
+        }
+        try {
+            return ImageIO.read(target.toFile());
+        } catch (IOException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * Decodes a 32-bit RGBA {@code .aseprite} pixel-art asset (frame 0) using standard JDK APIs.
+     * Returns {@code null} if the file is missing, unreadable, or uses an unsupported format.
+     */
+    static BufferedImage loadAsepriteImage(String relativePath) {
+        Path target = resolveAssetPath(relativePath);
+        if (target == null) {
+            return null;
+        }
+        try {
+            byte[] data = Files.readAllBytes(target);
+            if (data.length < 144) {
+                return null;
+            }
+            ByteBuffer buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+            int magic = buf.getShort(4) & 0xFFFF;
+            int width = buf.getShort(8) & 0xFFFF;
+            int height = buf.getShort(10) & 0xFFFF;
+            int bpp = buf.getShort(12) & 0xFFFF;
+            if (magic != 0xA5E0 || bpp != 32 || width <= 0 || height <= 0) {
+                return null;
+            }
+
+            int framePos = 128;
+            int frameMagic = buf.getShort(framePos + 4) & 0xFFFF;
+            if (frameMagic != 0xF1FA) {
+                return null;
+            }
+            int oldChunks = buf.getShort(framePos + 6) & 0xFFFF;
+            int newChunks = buf.getInt(framePos + 12);
+            int chunkCount = newChunks > 0 ? newChunks : oldChunks;
+
+            BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+            List<Boolean> layerVisible = new ArrayList<>();
+            int pos = framePos + 16;
+
+            for (int c = 0; c < chunkCount && pos + 6 <= data.length; c++) {
+                int chunkSize = buf.getInt(pos);
+                int chunkType = buf.getShort(pos + 4) & 0xFFFF;
+                if (chunkSize < 6 || pos + chunkSize > data.length) {
+                    break;
+                }
+
+                if (chunkType == 0x2004 && chunkSize >= 8) {
+                    int flags = buf.getShort(pos + 6) & 0xFFFF;
+                    layerVisible.add((flags & 1) != 0);
+                } else if (chunkType == 0x2005 && chunkSize >= 26) {
+                    int layerIdx = buf.getShort(pos + 6) & 0xFFFF;
+                    boolean visible = layerIdx >= layerVisible.size() || layerVisible.get(layerIdx);
+                    int celX = buf.getShort(pos + 8);
+                    int celY = buf.getShort(pos + 10);
+                    int celOpacity = buf.get(pos + 12) & 0xFF;
+                    int celType = buf.getShort(pos + 13) & 0xFFFF;
+
+                    if (visible && celOpacity > 0 && (celType == 0 || celType == 2)) {
+                        int celW = buf.getShort(pos + 22) & 0xFFFF;
+                        int celH = buf.getShort(pos + 24) & 0xFFFF;
+                        byte[] pixels = celType == 2
+                                ? inflateBytes(data, pos + 26, chunkSize - 26)
+                                : copyBytes(data, pos + 26, chunkSize - 26);
+                        if (pixels != null && pixels.length >= celW * celH * 4) {
+                            compositeRgbaCel(image, pixels, celX, celY, celW, celH, celOpacity);
+                        }
+                    }
+                }
+                pos += chunkSize;
+            }
+            return image;
+        } catch (IOException ex) {
+            return null;
+        }
+    }
+
+    private static byte[] copyBytes(byte[] src, int offset, int length) {
+        if (length < 0 || offset + length > src.length) {
+            return null;
+        }
+        byte[] out = new byte[length];
+        System.arraycopy(src, offset, out, 0, length);
+        return out;
+    }
+
+    private static byte[] inflateBytes(byte[] src, int offset, int length) {
+        if (length <= 0 || offset + length > src.length) {
+            return null;
+        }
+        Inflater inflater = new Inflater();
+        inflater.setInput(src, offset, length);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[1024];
+        try {
+            while (!inflater.finished()) {
+                int count = inflater.inflate(buffer);
+                if (count == 0) {
+                    if (inflater.needsInput() || inflater.needsDictionary()) {
+                        break;
+                    }
+                } else {
+                    out.write(buffer, 0, count);
+                }
+            }
+            return out.toByteArray();
+        } catch (DataFormatException ex) {
+            return null;
+        } finally {
+            inflater.end();
+        }
+    }
+
+    private static void compositeRgbaCel(
+            BufferedImage target,
+            byte[] rgba,
+            int celX,
+            int celY,
+            int celW,
+            int celH,
+            int celOpacity) {
+        int imgW = target.getWidth();
+        int imgH = target.getHeight();
+        for (int py = 0; py < celH; py++) {
+            int dy = celY + py;
+            if (dy < 0 || dy >= imgH) {
+                continue;
+            }
+            for (int px = 0; px < celW; px++) {
+                int dx = celX + px;
+                if (dx < 0 || dx >= imgW) {
+                    continue;
+                }
+                int idx = (py * celW + px) * 4;
+                int srcR = rgba[idx] & 0xFF;
+                int srcG = rgba[idx + 1] & 0xFF;
+                int srcB = rgba[idx + 2] & 0xFF;
+                int srcA = ((rgba[idx + 3] & 0xFF) * celOpacity) / 255;
+                if (srcA == 0) {
+                    continue;
+                }
+                if (srcA == 255) {
+                    target.setRGB(dx, dy, (srcA << 24) | (srcR << 16) | (srcG << 8) | srcB);
+                    continue;
+                }
+                int dstArgb = target.getRGB(dx, dy);
+                int dstA = (dstArgb >>> 24) & 0xFF;
+                int dstR = (dstArgb >>> 16) & 0xFF;
+                int dstG = (dstArgb >>> 8) & 0xFF;
+                int dstB = dstArgb & 0xFF;
+                int invA = 255 - srcA;
+                int outA = srcA + (dstA * invA) / 255;
+                int outR = (srcR * srcA + dstR * dstA * invA / 255) / Math.max(1, outA);
+                int outG = (srcG * srcA + dstG * dstA * invA / 255) / Math.max(1, outA);
+                int outB = (srcB * srcA + dstB * dstA * invA / 255) / Math.max(1, outA);
+                target.setRGB(dx, dy, (outA << 24) | (outR << 16) | (outG << 8) | outB);
+            }
+        }
+    }
+
+    /**
+     * Interactive bedroom canvas with clickable room objects and a movable character sprite.
+     */
+    private class BedroomPanel extends JPanel {
+
+        private static final double ANIM_DURATION_MS = 280.0;
+
+        private final ScaledImagePanel spritePanel;
+        private final JButton bedButton;
+        private final JButton deskButton;
+        private final JButton fridgeButton;
+        private final JButton phoneButton;
+        private final JButton doorButton;
+        private final Map<String, double[]> areaAnchors = Map.of(
+                "Center", new double[]{0.50, 0.50},
+                "Mini-Fridge", new double[]{0.35, 0.38},
+                "Bed", new double[]{0.35, 0.63},
+                "Door", new double[]{0.60, 0.36},
+                "Desk & Laptop", new double[]{0.60, 0.56},
+                "Phone", new double[]{0.60, 0.67}
+        );
+
+        private String currentPeriod = "Morning";
+        private double currentRelX = 0.50;
+        private double currentRelY = 0.50;
+        private double startRelX = 0.50;
+        private double startRelY = 0.50;
+        private double targetRelX = 0.50;
+        private double targetRelY = 0.50;
+        private long animStartNanos;
+        private final Timer moveTimer;
+        private final Timer returnToCenterTimer;
+
+        BedroomPanel() {
+            setLayout(null);
+            setBorder(BorderFactory.createLineBorder(new Color(62, 72, 96)));
+
+            spritePanel = new ScaledImagePanel(null, "Character art unavailable");
+            spritePanel.setOpaque(false);
+
+            moodLabel = new JLabel("Mood: Happy", SwingConstants.CENTER);
+            moodLabel.setFont(new Font("SansSerif", Font.BOLD, 13));
+            moodLabel.setForeground(TEXT_LIGHT);
+            moodLabel.setOpaque(true);
+            moodLabel.setBackground(new Color(22, 26, 38));
+            moodLabel.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(new Color(80, 96, 128)),
+                    new EmptyBorder(3, 10, 3, 10)
+            ));
+
+            bedButton = createHotspotButton("Bed", "Nap before 12:00, or sleep overnight from 12:00 onward");
+            deskButton = createHotspotButton("Desk & Laptop", "Work on Java coding assignments (requires energy)");
+            fridgeButton = createHotspotButton("Mini-Fridge", "Eat leftovers, drink water, or grab iced coffee");
+            phoneButton = createHotspotButton("Phone", "Order food online, chat with friends, or doomscroll");
+            doorButton = createHotspotButton("Door", "Step outside for fresh air and sanity recovery");
+
+            // Add hotspot buttons before the sprite so buttons always stay clickable and on top.
+            add(bedButton);
+            add(deskButton);
+            add(fridgeButton);
+            add(phoneButton);
+            add(doorButton);
+            add(moodLabel);
+            add(spritePanel);
+
+            moveTimer = new Timer(15, e -> stepAnimation());
+            returnToCenterTimer = new Timer(1100, e -> moveTo("Center", true));
+            returnToCenterTimer.setRepeats(false);
+        }
+
+        private JButton createHotspotButton(String objectKey, String tooltip) {
+            JButton btn = new JButton(objectKey);
+            btn.setToolTipText(tooltip);
+            btn.setFont(new Font("SansSerif", Font.BOLD, 13));
+            btn.setOpaque(true);
+            btn.setContentAreaFilled(true);
+            btn.setBackground(new Color(38, 46, 66));
+            btn.setForeground(TEXT_LIGHT);
+            btn.setFocusPainted(false);
+            btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            btn.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(ACCENT_BLUE, 2),
+                    new EmptyBorder(6, 12, 6, 12)
+            ));
+            btn.addActionListener(e -> showObjectMenu(objectKey, btn));
+            return btn;
+        }
+
+        void moveTo(String areaKey, boolean animate) {
+            returnToCenterTimer.stop();
+            double[] anchor = areaAnchors.getOrDefault(areaKey, areaAnchors.get("Center"));
+            if (!animate) {
+                moveTimer.stop();
+                currentRelX = anchor[0];
+                currentRelY = anchor[1];
+                targetRelX = anchor[0];
+                targetRelY = anchor[1];
+                positionCharacter();
+                repaint();
+                return;
+            }
+            if (Math.abs(targetRelX - anchor[0]) < 1e-4 && Math.abs(targetRelY - anchor[1]) < 1e-4) {
+                return;
+            }
+            startRelX = currentRelX;
+            startRelY = currentRelY;
+            targetRelX = anchor[0];
+            targetRelY = anchor[1];
+            animStartNanos = System.nanoTime();
+            moveTimer.start();
+        }
+
+        void scheduleReturnToCenter(int delayMs) {
+            returnToCenterTimer.setInitialDelay(Math.max(0, delayMs));
+            returnToCenterTimer.restart();
+        }
+
+        private void stepAnimation() {
+            double elapsedMs = (System.nanoTime() - animStartNanos) / 1_000_000.0;
+            double t = Math.min(1.0, elapsedMs / ANIM_DURATION_MS);
+            double eased = 1.0 - Math.pow(1.0 - t, 3);
+            currentRelX = startRelX + (targetRelX - startRelX) * eased;
+            currentRelY = startRelY + (targetRelY - startRelY) * eased;
+            positionCharacter();
+            repaint();
+            if (t >= 1.0) {
+                moveTimer.stop();
+            }
+        }
+
+        void updateState(BufferedImage sprite, String mood, String period) {
+            this.currentPeriod = period;
+            spritePanel.setImage(sprite, "Mood: " + capitalize(mood));
+            repaint();
+        }
+
+        @Override
+        public void doLayout() {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+
+            int btnW = Math.max(135, Math.min(185, w / 6));
+            int btnH = 38;
+
+            fridgeButton.setBounds((int) (w * 0.05), (int) (h * 0.15), btnW, btnH);
+            bedButton.setBounds((int) (w * 0.05), (int) (h * 0.56), btnW, btnH);
+            doorButton.setBounds((int) (w * 0.76), (int) (h * 0.07), btnW, btnH);
+            deskButton.setBounds((int) (w * 0.76), (int) (h * 0.45), btnW, btnH);
+            phoneButton.setBounds((int) (w * 0.76), (int) (h * 0.77), btnW, btnH);
+
+            positionCharacter();
+        }
+
+        private void positionCharacter() {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+
+            int spriteW = Math.max(180, Math.min(270, (int) (w * 0.27)));
+            int spriteH = Math.max(180, Math.min(265, (int) (h * 0.56)));
+            int spriteX = Math.max(10, Math.min(w - spriteW - 10, (int) Math.round(w * currentRelX) - spriteW / 2));
+            int spriteY = Math.max(10, Math.min(h - spriteH - 34, (int) Math.round(h * currentRelY) - spriteH / 2));
+
+            spritePanel.setBounds(spriteX, spriteY, spriteW, spriteH);
+            int labelW = 148;
+            int labelX = Math.max(8, Math.min(w - labelW - 8, spriteX + (spriteW - labelW) / 2));
+            moodLabel.setBounds(labelX, spriteY + spriteH + 2, labelW, 26);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+            int w = getWidth();
+            int h = getHeight();
+
+            // Wall & floor colors shift subtly by time of day.
+            Color wallTop;
+            Color wallBottom;
+            Color floorColor;
+            Color skyColor;
+            if ("Morning".equals(currentPeriod)) {
+                wallTop = new Color(56, 68, 92);
+                wallBottom = new Color(45, 54, 74);
+                floorColor = new Color(76, 60, 52);
+                skyColor = new Color(135, 198, 245);
+            } else if ("Afternoon".equals(currentPeriod)) {
+                wallTop = new Color(64, 58, 78);
+                wallBottom = new Color(48, 44, 62);
+                floorColor = new Color(72, 54, 48);
+                skyColor = new Color(235, 154, 92);
+            } else {
+                wallTop = new Color(30, 35, 52);
+                wallBottom = new Color(24, 28, 42);
+                floorColor = new Color(52, 42, 40);
+                skyColor = new Color(20, 26, 56);
+            }
+
+            g2.setPaint(new GradientPaint(0, 0, wallTop, 0, h * 0.65f, wallBottom));
+            g2.fillRect(0, 0, w, (int) (h * 0.65));
+
+            g2.setColor(floorColor);
+            g2.fillRect(0, (int) (h * 0.65), w, h - (int) (h * 0.65));
+
+            // Baseboard line
+            g2.setColor(new Color(32, 26, 26));
+            g2.fillRect(0, (int) (h * 0.64), w, 6);
+
+            // Center rug
+            g2.setColor(new Color(62, 82, 112, 180));
+            g2.fillRoundRect((int) (w * 0.27), (int) (h * 0.72), (int) (w * 0.46), (int) (h * 0.20), 22, 22);
+
+            // Window in background
+            int winX = (int) (w * 0.40);
+            int winY = (int) (h * 0.08);
+            int winW = (int) (w * 0.20);
+            int winH = (int) (h * 0.26);
+            g2.setColor(skyColor);
+            g2.fillRect(winX, winY, winW, winH);
+            if ("Night".equals(currentPeriod)) {
+                g2.setColor(new Color(248, 240, 190));
+                g2.fillOval(winX + winW - 36, winY + 14, 20, 20);
+            } else {
+                g2.setColor(new Color(255, 232, 130));
+                g2.fillOval(winX + 16, winY + 14, 24, 24);
+            }
+            g2.setColor(new Color(40, 44, 58));
+            g2.drawRect(winX, winY, winW, winH);
+            g2.drawLine(winX + winW / 2, winY, winX + winW / 2, winY + winH);
+            g2.drawLine(winX, winY + winH / 2, winX + winW, winY + winH / 2);
+
+            // Mini-fridge silhouette + snack counter (left wall)
+            int fridgeX = (int) (w * 0.06);
+            int fridgeY = (int) (h * 0.27);
+            g2.setColor(new Color(185, 198, 214));
+            g2.fillRoundRect(fridgeX, fridgeY, 78, 108, 8, 8);
+            g2.setColor(new Color(120, 132, 150));
+            g2.drawLine(fridgeX, fridgeY + (int) (h * 0.08), fridgeX + 78, fridgeY + (int) (h * 0.08));
+
+            int counterX = fridgeX + 86;
+            int counterY = fridgeY + 62;
+            g2.setColor(new Color(98, 72, 54));
+            g2.fillRoundRect(counterX, counterY, 88, 46, 6, 6);
+            g2.setColor(new Color(124, 92, 68));
+            g2.fillRect(counterX - 2, counterY, 92, 8);
+            drawItemSprite(g2, itemSprites.get("coffee"), counterX + 6, counterY - 46, 36, 46);
+            drawItemSprite(g2, itemSprites.get("coke"), counterX + 48, counterY - 46, 34, 46);
+
+            // Bed silhouette (bottom-left)
+            g2.setColor(new Color(105, 76, 58));
+            g2.fillRoundRect((int) (w * 0.04), (int) (h * 0.67), 185, 88, 10, 10);
+            g2.setColor(new Color(92, 128, 178));
+            g2.fillRoundRect((int) (w * 0.09), (int) (h * 0.69), 135, 72, 8, 8);
+            g2.setColor(new Color(235, 238, 244));
+            g2.fillRoundRect((int) (w * 0.05), (int) (h * 0.70), 34, 48, 8, 8);
+
+            // Door silhouette (top-right)
+            g2.setColor(new Color(115, 82, 60));
+            g2.fillRect((int) (w * 0.80), (int) (h * 0.17), 86, 114);
+            g2.setColor(new Color(230, 195, 95));
+            g2.fillOval((int) (w * 0.80) + 12, (int) (h * 0.17) + 54, 9, 9);
+
+            // Desk + laptop, coffee mug, and notebooks (mid-right)
+            int deskW = 216;
+            int deskX = Math.min((int) (w * 0.72), w - deskW - 18);
+            int deskY = (int) (h * 0.66);
+            g2.setColor(new Color(98, 72, 54));
+            g2.fillRect(deskX, deskY, deskW, 18);
+            g2.setColor(new Color(74, 54, 40));
+            g2.fillRect(deskX + 10, deskY + 18, 14, 28);
+            g2.fillRect(deskX + deskW - 24, deskY + 18, 14, 28);
+
+            drawItemSprite(g2, itemSprites.get("mug"), deskX + 8, deskY - 34, 36, 36);
+            BufferedImage laptopImg = itemSprites.get("laptop");
+            if (laptopImg != null) {
+                drawItemSprite(g2, laptopImg, deskX + 50, deskY - 48, 66, 50);
+            } else {
+                g2.setColor(new Color(45, 52, 68));
+                g2.fillRect(deskX + 56, deskY - 38, 62, 40);
+                g2.setColor(new Color(120, 190, 245));
+                g2.fillRect(deskX + 60, deskY - 34, 54, 30);
+            }
+            drawItemSprite(g2, itemSprites.get("notebook-english"), deskX + 122, deskY - 38, 28, 38);
+            drawItemSprite(g2, itemSprites.get("notebook-math"), deskX + 150, deskY - 38, 28, 38);
+            drawItemSprite(g2, itemSprites.get("notebook-science"), deskX + 178, deskY - 38, 28, 38);
+
+            // Phone & nightstand silhouette (bottom-right, below Phone button)
+            int standX = (int) (w * 0.79);
+            int standY = phoneButton.getY() + phoneButton.getHeight() + 18;
+            g2.setColor(new Color(88, 66, 52));
+            g2.fillRoundRect(standX, standY, 96, 28, 6, 6);
+            g2.setColor(new Color(32, 38, 52));
+            g2.fillRoundRect(standX + 36, standY - 12, 24, 30, 5, 5);
+            g2.setColor(new Color(130, 205, 250));
+            g2.fillRect(standX + 40, standY - 8, 16, 20);
+
+            // Soft ground shadow under the character's current location
+            int shadowW = Math.max(96, spritePanel.getWidth() / 2);
+            int shadowH = 18;
+            int shadowX = spritePanel.getX() + (spritePanel.getWidth() - shadowW) / 2;
+            int shadowY = spritePanel.getY() + spritePanel.getHeight() - 12;
+            g2.setColor(new Color(12, 15, 22, 110));
+            g2.fillOval(shadowX, shadowY, shadowW, shadowH);
+
+            g2.dispose();
+        }
+
+        private void drawItemSprite(Graphics2D g2, BufferedImage sprite, int x, int y, int boxW, int boxH) {
+            if (sprite == null || sprite.getWidth() <= 0 || sprite.getHeight() <= 0) {
+                return;
+            }
+            Object prevHint = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+            double scale = Math.min((double) boxW / sprite.getWidth(), (double) boxH / sprite.getHeight());
+            int drawW = Math.max(1, (int) Math.round(sprite.getWidth() * scale));
+            int drawH = Math.max(1, (int) Math.round(sprite.getHeight() * scale));
+            int drawX = x + (boxW - drawW) / 2;
+            int drawY = y + (boxH - drawH);
+            g2.drawImage(sprite, drawX, drawY, drawW, drawH, null);
+            if (prevHint != null) {
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, prevHint);
+            }
+        }
+    }
+
+    /**
+     * Draws a {@link BufferedImage} centered inside its bounds while preserving aspect ratio,
+     * or renders a clean text fallback when the image is unavailable.
+     */
+    private static class ScaledImagePanel extends JPanel {
+
+        private BufferedImage image;
+        private String fallbackText;
+
+        ScaledImagePanel(BufferedImage image, String fallbackText) {
+            this.image = image;
+            this.fallbackText = fallbackText;
+        }
+
+        void setImage(BufferedImage image, String fallbackText) {
+            this.image = image;
+            this.fallbackText = fallbackText;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+            int pad = 8;
+            int availW = Math.max(1, getWidth() - pad * 2);
+            int availH = Math.max(1, getHeight() - pad * 2);
+
+            if (image != null && image.getWidth() > 0 && image.getHeight() > 0) {
+                double scale = Math.min((double) availW / image.getWidth(), (double) availH / image.getHeight());
+                int drawW = Math.max(1, (int) Math.round(image.getWidth() * scale));
+                int drawH = Math.max(1, (int) Math.round(image.getHeight() * scale));
+                int x = (getWidth() - drawW) / 2;
+                int y = (getHeight() - drawH) / 2;
+                g2.drawImage(image, x, y, drawW, drawH, null);
+            } else {
+                g2.setColor(new Color(45, 52, 70, 210));
+                g2.fillRoundRect(pad, pad, availW, availH, 14, 14);
+                g2.setColor(new Color(140, 154, 180));
+                g2.drawRoundRect(pad, pad, availW, availH, 14, 14);
+                g2.setColor(TEXT_MUTED);
+                g2.setFont(new Font("SansSerif", Font.BOLD, 13));
+                int textWidth = g2.getFontMetrics().stringWidth(fallbackText);
+                g2.drawString(fallbackText, Math.max(pad + 6, (getWidth() - textWidth) / 2), getHeight() / 2);
+            }
+            g2.dispose();
+        }
+
+        private void drawItemSprite(Graphics2D g2, BufferedImage sprite, int x, int y, int boxW, int boxH) {
+            if (sprite == null || sprite.getWidth() <= 0 || sprite.getHeight() <= 0) {
+                return;
+            }
+            Object prevHint = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+            double scale = Math.min((double) boxW / sprite.getWidth(), (double) boxH / sprite.getHeight());
+            int drawW = Math.max(1, (int) Math.round(sprite.getWidth() * scale));
+            int drawH = Math.max(1, (int) Math.round(sprite.getHeight() * scale));
+            int drawX = x + (boxW - drawW) / 2;
+            int drawY = y + (boxH - drawH);
+            g2.drawImage(sprite, drawX, drawY, drawW, drawH, null);
+            if (prevHint != null) {
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, prevHint);
+            }
+        }
+    }
+}

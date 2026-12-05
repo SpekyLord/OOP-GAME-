@@ -1,12 +1,95 @@
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Objects;
+
 public class PhysiologicalTask extends Task {
 
+    private final EnumMap<Stat, Integer> effects;
+    private final String completionMessage;
+
+    /**
+     * Ace's default recovery action: Drink water (+20 Hydration, 1 hour).
+     */
     public PhysiologicalTask() {
-        super("Drink water", 1, false);
+        this(
+                "Drink water",
+                1,
+                Map.of(Stat.HYDRATION, 20),
+                "You drank water. Hydration +20."
+        );
+    }
+
+    public PhysiologicalTask(String name, int hours, Map<Stat, Integer> effects, String completionMessage) {
+        super(Objects.requireNonNull(name, "name"), hours, false);
+        Objects.requireNonNull(effects, "effects");
+        this.effects = new EnumMap<>(Stat.class);
+        this.effects.putAll(effects);
+        this.completionMessage = Objects.requireNonNull(completionMessage, "completionMessage");
     }
 
     @Override
     protected String apply(Player player, int hourNow) {
-        player.change(Stat.HYDRATION, 20);
-        return "You drank water. Hydration +20.";
+        for (Map.Entry<Stat, Integer> entry : effects.entrySet()) {
+            player.change(entry.getKey(), entry.getValue());
+        }
+        return completionMessage;
+    }
+
+    public static PhysiologicalTask eatLeftovers() {
+        return new PhysiologicalTask(
+                "Eat Leftovers (1h)",
+                1,
+                Map.of(Stat.HUNGER, 25, Stat.MOTIVATION, 2),
+                "Heated up leftovers from the fridge (+25 Hunger, +2 Motivation)."
+        );
+    }
+
+    public static PhysiologicalTask orderFoodOnline() {
+        return new PhysiologicalTask(
+                "Order Food Online (2h)",
+                2,
+                Map.of(Stat.HUNGER, 45, Stat.MOTIVATION, 8, Stat.SANITY, 3),
+                "Ordered a warm meal online (+45 Hunger, +8 Motivation, +3 Sanity)."
+        );
+    }
+
+    public static PhysiologicalTask drinkWater() {
+        return new PhysiologicalTask();
+    }
+
+    public static PhysiologicalTask drinkCoffee() {
+        return new PhysiologicalTask(
+                "Drink Iced Coffee (1h)",
+                1,
+                Map.of(Stat.HYDRATION, 15, Stat.ENERGY, 15, Stat.SANITY, -3),
+                "Chugged an iced coffee (+15 Hydration, +15 Energy, -3 Sanity)."
+        );
+    }
+
+    public static PhysiologicalTask drinkHotCoffee() {
+        return new PhysiologicalTask(
+                "Brew Coffee in a Mug (1h)",
+                1,
+                Map.of(Stat.HYDRATION, 10, Stat.ENERGY, 12, Stat.MOTIVATION, 4),
+                "Brewed a warm mug of coffee (+10 Hydration, +12 Energy, +4 Motivation)."
+        );
+    }
+
+    public static PhysiologicalTask drinkCola() {
+        return new PhysiologicalTask(
+                "Drink 1.5L Cola (1h)",
+                1,
+                Map.of(Stat.HYDRATION, 20, Stat.MOTIVATION, 6, Stat.ENERGY, 6, Stat.SANITY, -2),
+                "Poured a cold glass of 1.5L Cola (+20 Hydration, +6 Motivation, +6 Energy, -2 Sanity)."
+        );
+    }
+
+    public static PhysiologicalTask stepOutside() {
+        return new PhysiologicalTask(
+                "Step Outside (1h)",
+                1,
+                Map.of(Stat.MOTIVATION, 10, Stat.SANITY, 12, Stat.ENERGY, 5),
+                "Stepped outside for fresh air and sunlight (+10 Motivation, +12 Sanity, +5 Energy)."
+        );
     }
 }
