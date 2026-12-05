@@ -91,6 +91,8 @@ public class GameWindow extends JFrame {
     private final Map<String, BufferedImage> itemSprites = new LinkedHashMap<>();
     private final Map<String, ImageIcon> taskIcons = new HashMap<>();
     private final Set<String> completedAssignmentIds = new HashSet<>();
+    private final ImageIcon bathroomNotificationIcon = createMenuIcon(
+            cropToOpaqueBounds(loadImage("assets/ui/Notif.png"), 12, 150), 72);
 
     private JLabel dayClockLabel;
     private JLabel apLabel;
@@ -496,7 +498,7 @@ public class GameWindow extends JFrame {
                 "Bathroom Break",
                 JOptionPane.DEFAULT_OPTION,
                 JOptionPane.QUESTION_MESSAGE,
-                null,
+                bathroomNotificationIcon,
                 options,
                 options[0]
         );
@@ -892,10 +894,14 @@ public class GameWindow extends JFrame {
     }
 
     private static BufferedImage cropToOpaqueBounds(BufferedImage img, int padding) {
+        return cropToOpaqueBounds(img, padding, 24);
+    }
+
+    private static BufferedImage cropToOpaqueBounds(BufferedImage img, int padding, int alphaThreshold) {
         if (img == null) {
             return null;
         }
-        int[] bounds = findOpaqueBounds(img);
+        int[] bounds = findOpaqueBounds(img, alphaThreshold);
         if (bounds == null) {
             return img;
         }
@@ -906,7 +912,7 @@ public class GameWindow extends JFrame {
         return img.getSubimage(x1, y1, x2 - x1 + 1, y2 - y1 + 1);
     }
 
-    private static int[] findOpaqueBounds(BufferedImage img) {
+    private static int[] findOpaqueBounds(BufferedImage img, int alphaThreshold) {
         int minX = img.getWidth();
         int minY = img.getHeight();
         int maxX = -1;
@@ -914,7 +920,7 @@ public class GameWindow extends JFrame {
         for (int y = 0; y < img.getHeight(); y++) {
             for (int x = 0; x < img.getWidth(); x++) {
                 int alpha = (img.getRGB(x, y) >>> 24) & 0xFF;
-                if (alpha > 24) {
+                if (alpha > alphaThreshold) {
                     if (x < minX) minX = x;
                     if (y < minY) minY = y;
                     if (x > maxX) maxX = x;
