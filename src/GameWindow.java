@@ -47,6 +47,7 @@ import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -413,7 +414,14 @@ public class GameWindow extends JFrame {
                 }
             }
         });
-        popup.show(sourceButton, 0, sourceButton.getHeight());
+        Dimension menuSize = popup.getPreferredSize();
+        int preferredX = bedroomPanel.destinationIsOnLeft(objectKey)
+                ? sourceButton.getX() + sourceButton.getWidth() + 6
+                : sourceButton.getX() - menuSize.width - 6;
+        int menuX = Math.max(0, Math.min(preferredX, bedroomPanel.getWidth() - menuSize.width));
+        int menuY = sourceButton.getY() + sourceButton.getHeight() + menuSize.height <= bedroomPanel.getHeight()
+                ? sourceButton.getHeight() : -menuSize.height;
+        popup.show(sourceButton, menuX - sourceButton.getX(), menuY);
     }
 
     private String formatTaskMenuLabel(Task task) {
@@ -1133,6 +1141,11 @@ public class GameWindow extends JFrame {
     private class BedroomPanel extends JPanel {
 
         private static final double ANIM_DURATION_MS = 280.0;
+        private static final int CONTROL_HEIGHT = 34;
+        private static final int ROOM_PADDING = 8;
+        private static final int ACTION_ROW_HEIGHT = 54;
+        private static final double CENTER_X = 0.50;
+        private static final double CENTER_FLOOR_Y = 0.83;
 
         private final ScaledImagePanel spritePanel;
         private final JButton bedButton;
@@ -1140,29 +1153,36 @@ public class GameWindow extends JFrame {
         private final JButton fridgeButton;
         private final JButton phoneButton;
         private final JButton doorButton;
+        private final Map<String, BufferedImage> bedroomBackgrounds = new HashMap<>();
+        // Each hotspot has a standing point on the floor of the bedroom artwork.
         private final Map<String, double[]> areaAnchors = Map.of(
-                "Center", new double[]{0.50, 0.50},
-                "Mini-Fridge", new double[]{0.35, 0.38},
-                "Bed", new double[]{0.35, 0.63},
-                "Door", new double[]{0.60, 0.36},
-                "Desk & Laptop", new double[]{0.60, 0.56},
-                "Phone", new double[]{0.60, 0.67}
+                "Center", new double[]{CENTER_X, CENTER_FLOOR_Y},
+                "Mini-Fridge", new double[]{0.16, 0.92},
+                "Bed", new double[]{0.32, 0.88},
+                "Door", new double[]{0.92, 0.91},
+                "Desk & Laptop", new double[]{0.78, 0.82},
+                "Phone", new double[]{0.62, 0.92}
         );
 
         private String currentPeriod = "Morning";
-        private double currentRelX = 0.50;
-        private double currentRelY = 0.50;
-        private double startRelX = 0.50;
-        private double startRelY = 0.50;
-        private double targetRelX = 0.50;
-        private double targetRelY = 0.50;
+        private double currentRelX = CENTER_X;
+        private double currentRelY = CENTER_FLOOR_Y;
+        private double startRelX;
+        private double startRelY;
+        private double targetRelX = CENTER_X;
+        private double targetRelY = CENTER_FLOOR_Y;
         private long animStartNanos;
         private final Timer moveTimer;
         private final Timer returnToCenterTimer;
 
         BedroomPanel() {
             setLayout(null);
+            setBackground(BG_DARK);
             setBorder(BorderFactory.createLineBorder(new Color(62, 72, 96)));
+
+            for (String period : List.of("Morning", "Afternoon", "Night")) {
+                bedroomBackgrounds.put(period, loadImage("assets/backgrounds/" + period + ".png"));
+            }
 
             spritePanel = new ScaledImagePanel(null, "Character art unavailable");
             spritePanel.setOpaque(false);
@@ -1215,9 +1235,17 @@ public class GameWindow extends JFrame {
             return btn;
         }
 
+        private double[] destinationFor(String areaKey) {
+            return areaAnchors.getOrDefault(areaKey, areaAnchors.get("Center"));
+        }
+
+        boolean destinationIsOnLeft(String areaKey) {
+            return destinationFor(areaKey)[0] < CENTER_X;
+        }
+
         void moveTo(String areaKey, boolean animate) {
             returnToCenterTimer.stop();
-            double[] anchor = areaAnchors.getOrDefault(areaKey, areaAnchors.get("Center"));
+            double[] anchor = destinationFor(areaKey);
             if (!animate) {
                 moveTimer.stop();
                 currentRelX = anchor[0];
@@ -1271,33 +1299,61 @@ public class GameWindow extends JFrame {
                 return;
             }
 
-            int btnW = Math.max(135, Math.min(185, w / 6));
-            int btnH = 38;
+            Rectangle room = roomBounds();
+            placeRoomButton(bedButton, room, 0.25, 0.64);
+            placeRoomButton(deskButton, room, 0.81, 0.53);
+            placeRoomButton(doorButton, room, 0.96, 0.36);
 
-            fridgeButton.setBounds((int) (w * 0.05), (int) (h * 0.15), btnW, btnH);
-            bedButton.setBounds((int) (w * 0.05), (int) (h * 0.56), btnW, btnH);
-            doorButton.setBounds((int) (w * 0.76), (int) (h * 0.07), btnW, btnH);
-            deskButton.setBounds((int) (w * 0.76), (int) (h * 0.45), btnW, btnH);
-            phoneButton.setBounds((int) (w * 0.76), (int) (h * 0.77), btnW, btnH);
+            // The fridge and phone aren't drawn in the bedroom; group them below it.
+            int actionWidth = Math.max(116, fridgeButton.getPreferredSize().width);
+            int actionY = h - CONTROL_HEIGHT - 10;
+            fridgeButton.setBounds(w / 2 - actionWidth - 5, actionY, actionWidth, CONTROL_HEIGHT);
+            phoneButton.setBounds(w / 2 + 5, actionY, actionWidth, CONTROL_HEIGHT);
 
             positionCharacter();
         }
 
+        private Rectangle roomBounds() {
+            int availableWidth = Math.max(0, getWidth() - 2 * ROOM_PADDING);
+            int availableHeight = Math.max(0, getHeight() - ACTION_ROW_HEIGHT - ROOM_PADDING);
+            BufferedImage bedroom = bedroomBackgrounds.get(currentPeriod);
+            if (bedroom == null) {
+                return new Rectangle(ROOM_PADDING, ROOM_PADDING, availableWidth, availableHeight);
+            }
+
+            double scale = Math.min((double) availableWidth / bedroom.getWidth(),
+                    (double) availableHeight / bedroom.getHeight());
+            int width = (int) Math.round(bedroom.getWidth() * scale);
+            int height = (int) Math.round(bedroom.getHeight() * scale);
+            return new Rectangle((getWidth() - width) / 2,
+                    ROOM_PADDING + (availableHeight - height) / 2, width, height);
+        }
+
+        private void placeRoomButton(JButton button, Rectangle room, double relX, double relY) {
+            int buttonWidth = Math.max(84, button.getPreferredSize().width);
+            int x = room.x + (int) Math.round(room.width * relX) - buttonWidth / 2;
+            int right = room.x + room.width - buttonWidth - ROOM_PADDING;
+            x = Math.max(room.x + ROOM_PADDING, Math.min(x, right));
+            int y = room.y + (int) Math.round(room.height * relY) - CONTROL_HEIGHT / 2;
+            button.setBounds(x, y, buttonWidth, CONTROL_HEIGHT);
+        }
+
         private void positionCharacter() {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) {
+            Rectangle room = roomBounds();
+            if (room.isEmpty()) {
                 return;
             }
 
-            int spriteW = Math.max(180, Math.min(270, (int) (w * 0.27)));
-            int spriteH = Math.max(180, Math.min(265, (int) (h * 0.56)));
-            int spriteX = Math.max(10, Math.min(w - spriteW - 10, (int) Math.round(w * currentRelX) - spriteW / 2));
-            int spriteY = Math.max(10, Math.min(h - spriteH - 34, (int) Math.round(h * currentRelY) - spriteH / 2));
+            int spriteW = Math.max(130, Math.min(270, (int) (room.width * 0.27)));
+            int spriteH = Math.max(130, Math.min(265, (int) (room.height * 0.56)));
+            int centerX = room.x + (int) Math.round(room.width * currentRelX);
+            int floorY = room.y + (int) Math.round(room.height * currentRelY);
+            int spriteX = Math.max(room.x, Math.min(room.x + room.width - spriteW, centerX - spriteW / 2));
+            int spriteY = Math.max(room.y, floorY - spriteH);
 
             spritePanel.setBounds(spriteX, spriteY, spriteW, spriteH);
             int labelW = 148;
-            int labelX = Math.max(8, Math.min(w - labelW - 8, spriteX + (spriteW - labelW) / 2));
+            int labelX = Math.max(room.x, Math.min(room.x + room.width - labelW, spriteX + (spriteW - labelW) / 2));
             moodLabel.setBounds(labelX, spriteY + spriteH + 2, labelW, 26);
         }
 
@@ -1307,9 +1363,28 @@ public class GameWindow extends JFrame {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-            int w = getWidth();
-            int h = getHeight();
+            Rectangle room = roomBounds();
+            BufferedImage bedroom = bedroomBackgrounds.get(currentPeriod);
+            if (!room.isEmpty() && bedroom == null) {
+                Graphics2D fallback = (Graphics2D) g2.create(room.x, room.y, room.width, room.height);
+                paintFallbackBedroom(fallback, room.width, room.height);
+                fallback.dispose();
+            } else if (!room.isEmpty()) {
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g2.drawImage(bedroom, room.x, room.y, room.width, room.height, null);
+            }
 
+            // Soft ground shadow under the character's current location.
+            int shadowW = Math.max(96, spritePanel.getWidth() / 2);
+            int shadowH = 18;
+            int shadowX = spritePanel.getX() + (spritePanel.getWidth() - shadowW) / 2;
+            int shadowY = spritePanel.getY() + spritePanel.getHeight() - 12;
+            g2.setColor(new Color(12, 15, 22, 110));
+            g2.fillOval(shadowX, shadowY, shadowW, shadowH);
+            g2.dispose();
+        }
+
+        private void paintFallbackBedroom(Graphics2D g2, int w, int h) {
             // Wall & floor colors shift subtly by time of day.
             Color wallTop;
             Color wallBottom;
@@ -1422,23 +1497,13 @@ public class GameWindow extends JFrame {
 
             // Phone & nightstand silhouette (bottom-right, below Phone button)
             int standX = (int) (w * 0.79);
-            int standY = phoneButton.getY() + phoneButton.getHeight() + 18;
+            int standY = (int) (h * 0.86);
             g2.setColor(new Color(88, 66, 52));
             g2.fillRoundRect(standX, standY, 96, 28, 6, 6);
             g2.setColor(new Color(32, 38, 52));
             g2.fillRoundRect(standX + 36, standY - 12, 24, 30, 5, 5);
             g2.setColor(new Color(130, 205, 250));
             g2.fillRect(standX + 40, standY - 8, 16, 20);
-
-            // Soft ground shadow under the character's current location
-            int shadowW = Math.max(96, spritePanel.getWidth() / 2);
-            int shadowH = 18;
-            int shadowX = spritePanel.getX() + (spritePanel.getWidth() - shadowW) / 2;
-            int shadowY = spritePanel.getY() + spritePanel.getHeight() - 12;
-            g2.setColor(new Color(12, 15, 22, 110));
-            g2.fillOval(shadowX, shadowY, shadowW, shadowH);
-
-            g2.dispose();
         }
 
         private void drawItemSprite(Graphics2D g2, BufferedImage sprite, int x, int y, int boxW, int boxH) {
