@@ -28,27 +28,28 @@ public class ActionPointTest {
         };
     }
 
-    private static void clearBathroom(Game game) {
-        if (game.bathroomUrge()) {
-            game.bathroom(true);
-        }
+    private static Game gameWithoutBathroomEvents() {
+        return new Game(new Random() {
+            @Override
+            public int nextInt(int bound) {
+                return bound - 1;
+            }
+        });
     }
 
     private static void testStartsWith8ActionPoints() {
-        Game game = new Game(new Random(1));
+        Game game = gameWithoutBathroomEvents();
         assert game.getMaxActionPoints() == 8;
         assert game.getActionPoints() == 8;
     }
 
     private static void testNormalTasksDeduct1ActionPoint() throws TaskBlockedException {
-        Game game = new Game(new Random(1));
+        Game game = gameWithoutBathroomEvents();
 
         game.run(PhysiologicalTask.drinkWater());
-        clearBathroom(game);
         assert game.getActionPoints() == 7;
 
         game.run(SocialTask.chatWithFriends());
-        clearBathroom(game);
         assert game.getActionPoints() == 6;
 
         CodeTask quiz = new CodeTask(
@@ -61,15 +62,13 @@ public class ActionPointTest {
                 new Random(1)
         );
         game.run(quiz);
-        clearBathroom(game);
         assert game.getActionPoints() == 5;
     }
 
     private static void testZeroActionPointsBlocksTaskBeforeRunning() throws TaskBlockedException {
-        Game game = new Game(new Random(1));
+        Game game = gameWithoutBathroomEvents();
         for (int i = 0; i < 8; i++) {
             game.run(PhysiologicalTask.drinkWater());
-            clearBathroom(game);
         }
         assert game.getActionPoints() == 0;
         assert game.getHour() == 16;
@@ -111,52 +110,46 @@ public class ActionPointTest {
     }
 
     private static void testMorningNapRestores2ActionPointsAndCapsAt8() throws TaskBlockedException {
-        Game game = new Game(new Random(1));
+        Game game = gameWithoutBathroomEvents();
         // Drain all 8 AP while keeping hour at 08:00 (before noon).
         for (int i = 0; i < 8; i++) {
             game.run(zeroHourCost1ApTask());
-            clearBathroom(game);
         }
         assert game.getActionPoints() == 0;
         assert game.getHour() == 8;
 
         // Morning nap costs 0 AP and restores +2 AP.
         game.run(new SleepTask());
-        clearBathroom(game);
         assert game.getDay() == 1;
         assert game.getHour() == 10;
         assert game.getActionPoints() == 2;
 
         // Test cap at 8 AP when napping from 7 AP.
-        Game capGame = new Game(new Random(1));
+        Game capGame = gameWithoutBathroomEvents();
         capGame.run(PhysiologicalTask.drinkWater());
-        clearBathroom(capGame);
         assert capGame.getActionPoints() == 7;
         assert capGame.getHour() == 9;
 
         capGame.run(new SleepTask());
-        clearBathroom(capGame);
         assert capGame.getActionPoints() == 8;
     }
 
     private static void testOvernightSleepAtZeroActionPointsRefillsNextDay() throws TaskBlockedException {
-        Game game = new Game(new Random(1));
+        Game game = gameWithoutBathroomEvents();
         for (int i = 0; i < 8; i++) {
             game.run(PhysiologicalTask.drinkWater());
-            clearBathroom(game);
         }
         assert game.getActionPoints() == 0;
         assert game.getHour() == 16; // Afternoon (>= 12:00)
 
         game.run(new SleepTask());
-        clearBathroom(game);
         assert game.getDay() == 2;
         assert game.getHour() == 8;
         assert game.getActionPoints() == 8;
     }
 
     private static void testReachingMidnightRefillsActionPoints() throws TaskBlockedException {
-        Game game = new Game(new Random(1));
+        Game game = gameWithoutBathroomEvents();
         // Wait 12 hours (08:00 -> 20:00) spending 1 AP (7 AP left), then run 4 x 1h actions (3 AP left -> 24:00).
         Task longWait = new Task("Long Study", 12, false) {
             @Override
@@ -165,13 +158,11 @@ public class ActionPointTest {
             }
         };
         game.run(longWait);
-        clearBathroom(game);
         assert game.getActionPoints() == 7;
         assert game.getHour() == 20;
 
         for (int i = 0; i < 4; i++) {
             game.run(PhysiologicalTask.drinkWater());
-            clearBathroom(game);
         }
         assert game.getDay() == 2;
         assert game.getHour() == 8;

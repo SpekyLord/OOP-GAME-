@@ -3,6 +3,8 @@ import java.util.Random;
 
 public class Game {
 
+    static final int BATHROOM_BREAK_HOURS = 1;
+
     private static final int TOTAL_DAYS = 5;
     private static final int STARTING_HOUR = 8;
     private static final int NOON = 12;
@@ -92,7 +94,13 @@ public class Game {
         }
         drainStats(hoursToDrain, drainFactor);
 
-        hour += hoursToAdvance;
+        advanceClock(hoursToAdvance);
+        bathroomPending = !isOver() && random.nextInt(100) < BATHROOM_CHANCE_PERCENT;
+        return message;
+    }
+
+    private void advanceClock(int hoursElapsed) {
+        hour += hoursElapsed;
         if (hour == MIDNIGHT) {
             if (day == TOTAL_DAYS) {
                 breakFinished = true;
@@ -102,9 +110,6 @@ public class Game {
                 actionPoints = MAX_ACTION_POINTS;
             }
         }
-
-        bathroomPending = !isOver() && random.nextInt(100) < BATHROOM_CHANCE_PERCENT;
-        return message;
     }
 
     private void drainStats(int hoursElapsed, double drainFactor) {
@@ -133,7 +138,9 @@ public class Game {
         }
 
         bathroomPending = false;
-        if (!goesToBathroom) {
+        if (goesToBathroom) {
+            advanceClock(BATHROOM_BREAK_HOURS);
+        } else {
             player.change(Stat.MOTIVATION, -3);
             player.change(Stat.SANITY, -5);
         }

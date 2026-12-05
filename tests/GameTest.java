@@ -9,6 +9,9 @@ public class GameTest {
         socialActionIsBlockedAtZeroEnergy();
         sleepStartingBeforeNoonRemainsANap();
         sleepStartingAtNoonIsOvernight();
+        bathroomTripUsesTimeButNoActionPoints();
+        holdingItKeepsTimeAndApButCostsStats();
+        lateBathroomTripRollsOverAndCanEndTheBreak();
     }
 
     private static void drinkWaterRestoresHydration() throws TaskBlockedException {
@@ -82,15 +85,74 @@ public class GameTest {
     }
 
     private static void advanceToHour(Game game, int targetHour) throws TaskBlockedException {
-        int hours = targetHour - game.getHour();
-        Task wait = new Task("Wait", hours, false) {
+        game.run(waitTask(targetHour - game.getHour()));
+        clearBathroomChoice(game);
+    }
+
+    private static void bathroomTripUsesTimeButNoActionPoints() throws TaskBlockedException {
+        Game game = gameWithBathroomEvents();
+        game.run(waitTask(3));
+        assert game.bathroomUrge();
+        int actionPoints = game.getActionPoints();
+        int hydration = game.getPlayer().get(Stat.HYDRATION);
+
+        game.bathroom(true);
+
+        assert game.getDay() == 1 && game.getHour() == 12;
+        assert game.getActionPoints() == actionPoints;
+        assert game.getPlayer().get(Stat.HYDRATION) == hydration;
+        assert game.getPlayer().get(Stat.MOTIVATION) == 70;
+        assert game.getPlayer().get(Stat.SANITY) == 70;
+        assert !game.bathroomUrge() : "Resolving the prompt must not trigger another one";
+    }
+
+    private static void holdingItKeepsTimeAndApButCostsStats() throws TaskBlockedException {
+        Game game = gameWithBathroomEvents();
+        game.run(waitTask(3));
+        assert game.bathroomUrge();
+        int actionPoints = game.getActionPoints();
+
+        game.bathroom(false);
+
+        assert game.getDay() == 1 && game.getHour() == 11;
+        assert game.getActionPoints() == actionPoints;
+        assert game.getPlayer().get(Stat.MOTIVATION) == 67;
+        assert game.getPlayer().get(Stat.SANITY) == 65;
+        assert !game.bathroomUrge();
+    }
+
+    private static void lateBathroomTripRollsOverAndCanEndTheBreak() throws TaskBlockedException {
+        Game game = gameWithBathroomEvents();
+        for (int day = 1; day <= 5; day++) {
+            game.run(waitTask(15));
+            assert game.getDay() == day && game.getHour() == 23 && game.bathroomUrge();
+            game.bathroom(true);
+            if (day < 5) {
+                assert game.getDay() == day + 1 && game.getHour() == 8;
+                assert game.getActionPoints() == game.getMaxActionPoints();
+                assert !game.isOver();
+            }
+        }
+        assert game.getDay() == 5 && game.getHour() == 24 && game.isOver();
+        assert game.ending() == Ending.BAD;
+    }
+
+    private static Game gameWithBathroomEvents() {
+        return new Game(new Random() {
+            @Override
+            public int nextInt(int bound) {
+                return 0;
+            }
+        });
+    }
+
+    private static Task waitTask(int hours) {
+        return new Task("Wait", hours, false) {
             @Override
             protected String apply(Player player, int hourNow) {
                 return "Waited.";
             }
         };
-        game.run(wait);
-        clearBathroomChoice(game);
     }
 
     private static void clearBathroomChoice(Game game) {

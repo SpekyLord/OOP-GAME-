@@ -491,7 +491,10 @@ public class GameWindow extends JFrame {
     }
 
     private void promptBathroomChoice() {
-        Object[] options = {"Go to Bathroom (Safe)", "Hold It In (-3 Motivation, -5 Sanity)"};
+        Object[] options = {
+                "Go to Bathroom (" + Game.BATHROOM_BREAK_HOURS + "h, 0 AP)",
+                "Hold It In (-3 Motivation, -5 Sanity)"
+        };
         int choice = JOptionPane.showOptionDialog(
                 this,
                 "You suddenly need to use the bathroom!\nTake a quick break or keep pushing through?",
@@ -506,7 +509,7 @@ public class GameWindow extends JFrame {
         boolean goesToBathroom = (choice != 1);
         game.bathroom(goesToBathroom);
         if (goesToBathroom) {
-            appendLog("  -> Took a quick bathroom break (no stat penalty).");
+            appendLog("  -> Took a bathroom break (" + Game.BATHROOM_BREAK_HOURS + "h, 0 AP).");
         } else {
             appendLog("  -> Ignored the bathroom urge (-3 Motivation, -5 Sanity).");
         }
