@@ -1,35 +1,39 @@
-# OOP-GAME-
+# CICTrouble: A Student Life RPG
 
-CIT 240 Object-Oriented Programming final output: a Java Swing slice-of-life RPG about an ICT student
-getting through five days of modular learning before the semester break. Balance hunger, hydration, energy, motivation and sanity while finishing
-assignments. Three endings: SIGNAL: CONNECTED, ANOTHER DAY, BURNED OUT.
+CIT 240 Object-Oriented Programming final project. CICTrouble is a single-player Java Swing game about an ICT student balancing coursework and daily needs during five days of modular learning.
 
-Run from the repo root with JDK 17. Choose **Play** to select a program, or **Settings** to adjust the soundtrack.
+## Build and run
+
+Install JDK 17. Open PowerShell in the extracted `CICTrouble` folder or the repository root, where `src/` and `assets/` sit beside this README.
 
 ```powershell
 javac -encoding UTF-8 -d out src/*.java
 java -cp out Main
 ```
 
-See the [asset inventory](assets/README.md) for the room art, program portraits, and music.
+Select **Play**, choose an academic program, and continue through the university announcement. Select **Start Day 1** to begin. **Settings** controls music volume and mute.
 
-```
-OOP-GAME-/
-├── README.md
-├── src/
-│   ├── Main.java                  entry point
-│   ├── GameWindow.java            Swing GUI (clickable bedroom, bars, log)
-│   ├── Game.java                  clock, days, rules, endings logic
-│   ├── Player.java                encapsulated stats
-│   ├── Stat.java                  enum of the 5 stats
-│   ├── Task.java                  ABSTRACT parent of all actions
-│   ├── PhysiologicalTask.java     eat / drink / go outside
-│   ├── SocialTask.java            chat / doomscroll
-│   ├── SleepTask.java             nap or sleep to next day
-│   ├── CodeTask.java              coding puzzles, assignments, study
-│   ├── TaskBlockedException.java  custom exception (0 energy)
-│   └── Ending.java                enum of the 3 endings
-├── tests/GameTest.java            assert-based checks
-├── docs/                          UML.md, Documentation.md, Presentation.md
-└── assets/                        characters, backgrounds, items, ui (see assets/README.md)
+## Play
+
+- Complete all **10 Java assignments** across four subjects by the end of Day 5. You start each day at 08:00 with 8 Action Points (AP).
+- Click bedroom objects to open action previews. Use the desk for assignments, the bed to rest, and the fridge, phone, and door for other actions.
+- Track assignments in the checklist and outcomes in the activity log. Choose **Latest** to jump to the most recent log entry.
+- Finish Day 5 with all 10 assignments complete and all five stats at 50 or higher for **SIGNAL: CONNECTED**. Completing all 10 with a stat below 50 and Sanity above 0 gives **ANOTHER DAY**. Running out of Sanity or finishing Day 5 with fewer than 10 completed assignments gives **BURNED OUT**.
+
+## Project files
+
+| Folder | Contents |
+| --- | --- |
+| `src/` | Java source for the game engine, player state, tasks, Swing interface, coding exercises, and audio |
+| `assets/` | Artwork, fonts, soundtracks, and font licenses. See the [asset inventory](assets/README.md). |
+| `tests/` | Standalone Java tests for gameplay, AP, coding assignments, and academic programs |
+
+## Run the tests
+
+```powershell
+javac -encoding UTF-8 -d out src/*.java tests/*.java
+java -ea -cp out GameTest
+java -ea -cp out ActionPointTest
+java -ea -cp out CodeTaskTest
+java -ea -cp out StudentProgramTest
 ```
