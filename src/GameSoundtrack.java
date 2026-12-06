@@ -22,7 +22,7 @@ final class GameSoundtrack {
     private String track;
     private boolean loops;
     private boolean muted;
-    private int volume = 100;
+    private int volume = 50;
     private Clip clip;
 
     GameSoundtrack(Path audioDirectory) {

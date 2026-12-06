@@ -35,6 +35,7 @@ import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
@@ -43,6 +44,7 @@ import javax.swing.event.PopupMenuListener;
 import javax.swing.plaf.basic.BasicMenuItemUI;
 import javax.swing.plaf.basic.BasicMenuUI;
 import javax.swing.plaf.basic.BasicSplitPaneUI;
+import java.awt.AWTEvent;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -55,14 +57,19 @@ import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Shape;
+import java.awt.Toolkit;
+import java.awt.Window;
+import java.awt.event.AWTEventListener;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
@@ -110,6 +117,9 @@ public class GameWindow extends JFrame {
     private static final Color WARN_AMBER = GOLD;
     private static final Color DANGER_RED = new Color(255, 140, 139);
     private static final int WIDE_LAYOUT_MIN_WIDTH = 1440;
+    private static final int AFK_DELAY_MS = 5000;
+    private static final int AFK_FRAME_MS = 100;
+    private static final int AFK_FRAME_COUNT = 26;
 
     private Game game;
     private final Map<Stat, JProgressBar> statBars = new EnumMap<>(Stat.class);
@@ -118,6 +128,10 @@ public class GameWindow extends JFrame {
     private final Map<String, List<CodeTask>> subjectAssignments = new LinkedHashMap<>();
     private final Map<String, String> subjectIconKeys = new LinkedHashMap<>();
     private final Map<String, BufferedImage> characterSprites = new LinkedHashMap<>();
+    private final Map<StudentProgram, Map<String, BufferedImage>> programSprites =
+            new EnumMap<>(StudentProgram.class);
+    private final Map<StudentProgram, List<BufferedImage>> programAfkFrames =
+            new EnumMap<>(StudentProgram.class);
     private final Map<String, BufferedImage> itemSprites = new LinkedHashMap<>();
     private final Map<String, ImageIcon> taskIcons = new HashMap<>();
     private final Set<String> completedAssignmentIds = new HashSet<>();
@@ -141,12 +155,30 @@ public class GameWindow extends JFrame {
     private GameMenu gameMenu;
     private JButton muteButton;
     private boolean playing;
+    private final Timer afkIdleTimer = new Timer(AFK_DELAY_MS, e -> startAfkAnimation());
+    private final Timer afkAnimTimer = new Timer(AFK_FRAME_MS, e -> stepAfkAnimation());
+    private AWTEventListener activityListener;
+    private boolean afkActive;
+    private int afkFrameIndex;
 
     public GameWindow() {
         super("CICTrouble — A Student Life RPG");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setUndecorated(true);
         setResizable(false);
+        afkIdleTimer.setRepeats(false);
+        activityListener = event -> {
+            int id = event.getID();
+            if (id == MouseEvent.MOUSE_PRESSED || id == MouseEvent.MOUSE_CLICKED || id == KeyEvent.KEY_PRESSED) {
+                if (SwingUtilities.isEventDispatchThread()) {
+                    resetAfkTimer();
+                } else {
+                    SwingUtilities.invokeLater(this::resetAfkTimer);
+                }
+            }
+        };
+        Toolkit.getDefaultToolkit().addAWTEventListener(
+                activityListener, AWTEvent.MOUSE_EVENT_MASK | AWTEvent.KEY_EVENT_MASK);
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowOpened(WindowEvent event) {
@@ -155,6 +187,10 @@ public class GameWindow extends JFrame {
 
             @Override
             public void windowClosed(WindowEvent event) {
+                stopAfk();
+                if (activityListener != null) {
+                    Toolkit.getDefaultToolkit().removeAWTEventListener(activityListener);
+                }
                 soundtrack.close();
             }
         });
@@ -172,6 +208,112 @@ public class GameWindow extends JFrame {
             rawSprites.put(mood, loadImage("assets/characters/" + mood + ".png"));
         }
         characterSprites.putAll(cropCharacterMargins(rawSprites));
+
+        for (StudentProgram program : StudentProgram.values()) {
+            if (program == StudentProgram.NONE) {
+                continue;
+            }
+            String folder = "assets/characters/programs/" + program.name().toLowerCase(Locale.ROOT) + "/";
+            String stressFile = program == StudentProgram.BSCS ? "Stressed.jpg" : "Stress.jpg";
+            Map<String, BufferedImage> sprites = new LinkedHashMap<>();
+            sprites.put("happy", loadProgramMoodSprite(folder + "Happy.jpg"));
+            sprites.put("stressed", loadProgramMoodSprite(folder + stressFile));
+            sprites.put("burnout", loadProgramMoodSprite(folder + "Burnout.jpg"));
+            programSprites.put(program, sprites);
+            programAfkFrames.put(program, loadAfkFrames(folder + "afk_sheet.png"));
+        }
+    }
+
+    private static List<BufferedImage> loadAfkFrames(String path) {
+        BufferedImage sheet = loadImage(path);
+        if (sheet == null || sheet.getWidth() < AFK_FRAME_COUNT || sheet.getHeight() <= 0) {
+            return List.of();
+        }
+        int frameW = sheet.getWidth() / AFK_FRAME_COUNT;
+        int frameH = sheet.getHeight();
+        List<BufferedImage> frames = new ArrayList<>(AFK_FRAME_COUNT);
+        for (int i = 0; i < AFK_FRAME_COUNT; i++) {
+            frames.add(sheet.getSubimage(i * frameW, 0, frameW, frameH));
+        }
+        return frames;
+    }
+
+    private void resetAfkTimer() {
+        afkAnimTimer.stop();
+        if (afkActive) {
+            afkActive = false;
+            if (playing && game != null && !game.isOver()) {
+                Player player = game.getPlayer();
+                bedroomPanel.setSpriteOnly(resolveCharacterSprite(player.getProgram(), resolveMood(player)));
+            }
+        }
+        if (playing && game != null && !game.isOver()) {
+            afkIdleTimer.restart();
+        } else {
+            afkIdleTimer.stop();
+        }
+    }
+
+    private void stopAfk() {
+        afkIdleTimer.stop();
+        afkAnimTimer.stop();
+        afkActive = false;
+    }
+
+    private void startAfkAnimation() {
+        if (!playing || game == null || game.isOver() || !isShowing()) {
+            return;
+        }
+        Window active = KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
+        if (active instanceof JDialog) {
+            return;
+        }
+        List<BufferedImage> frames = programAfkFrames.get(game.getPlayer().getProgram());
+        if (frames == null || frames.isEmpty()) {
+            return;
+        }
+        afkActive = true;
+        afkFrameIndex = 0;
+        bedroomPanel.setSpriteOnly(frames.get(0));
+        afkAnimTimer.start();
+    }
+
+    private void stepAfkAnimation() {
+        if (!afkActive || !playing || game == null || game.isOver()) {
+            stopAfk();
+            return;
+        }
+        List<BufferedImage> frames = programAfkFrames.get(game.getPlayer().getProgram());
+        if (frames == null || frames.isEmpty()) {
+            stopAfk();
+            return;
+        }
+        afkFrameIndex = (afkFrameIndex + 1) % frames.size();
+        bedroomPanel.setSpriteOnly(frames.get(afkFrameIndex));
+    }
+
+    private static BufferedImage loadProgramMoodSprite(String path) {
+        BufferedImage raw = loadImage(path);
+        if (raw == null) {
+            return null;
+        }
+        return cropToOpaqueBounds(stripOuterBlackBackground(raw), 4);
+    }
+
+    private BufferedImage resolveCharacterSprite(StudentProgram program, String mood) {
+        Map<String, BufferedImage> sprites = programSprites.get(program);
+        if (sprites != null) {
+            String key = switch (mood) {
+                case "happy" -> "happy";
+                case "burnout" -> "burnout";
+                default -> "stressed";
+            };
+            BufferedImage programSprite = sprites.get(key);
+            if (programSprite != null) {
+                return programSprite;
+            }
+        }
+        return characterSprites.get(mood);
     }
 
     private void loadItemSprites() {
@@ -375,6 +517,7 @@ public class GameWindow extends JFrame {
     }
 
     private void chooseNewProgram() {
+        stopAfk();
         playing = false;
         screenCards.show(screens, FRONT_SCREEN);
         gameMenu.showPicker();
@@ -382,6 +525,7 @@ public class GameWindow extends JFrame {
     }
 
     private void startNewGame(StudentProgram program) {
+        stopAfk();
         game = new Game(program);
         completedAssignmentIds.clear();
         buildTaskMenus();
@@ -395,6 +539,7 @@ public class GameWindow extends JFrame {
         playing = true;
         screenCards.show(screens, GAME_SCREEN);
         refreshUI();
+        resetAfkTimer();
         fadeIntoBedroom();
     }
 
@@ -1207,7 +1352,7 @@ public class GameWindow extends JFrame {
 
         String mood = resolveMood(player);
         moodLabel.setText("Mood: " + capitalize(mood));
-        bedroomPanel.updateState(characterSprites.get(mood), mood, game.period());
+        bedroomPanel.updateState(resolveCharacterSprite(player.getProgram(), mood), mood, game.period());
         refreshRoomMusic();
     }
 
@@ -1218,6 +1363,7 @@ public class GameWindow extends JFrame {
     }
 
     private void showEndingScreen() {
+        stopAfk();
         Ending ending = game.ending();
         Player player = game.getPlayer();
 
@@ -1357,6 +1503,98 @@ public class GameWindow extends JFrame {
      * Trims transparent margins around each character PNG so the model fills its bounds
      * cleanly and stays centered regardless of surrounding canvas padding.
      */
+    private static BufferedImage stripOuterBlackBackground(BufferedImage raw) {
+        int w = raw.getWidth();
+        int h = raw.getHeight();
+        BufferedImage argb = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g2 = argb.createGraphics();
+        g2.drawImage(raw, 0, 0, null);
+        g2.dispose();
+
+        boolean[] visited = new boolean[w * h];
+        int[] queue = new int[w * h];
+        int head = 0;
+        int tail = 0;
+
+        for (int x = 0; x < w; x++) {
+            tail = enqueueIfDark(argb, x, 0, w, visited, queue, tail);
+            tail = enqueueIfDark(argb, x, h - 1, w, visited, queue, tail);
+        }
+        for (int y = 0; y < h; y++) {
+            tail = enqueueIfDark(argb, 0, y, w, visited, queue, tail);
+            tail = enqueueIfDark(argb, w - 1, y, w, visited, queue, tail);
+        }
+
+        while (head < tail) {
+            int pos = queue[head++];
+            int px = pos % w;
+            int py = pos / w;
+            if (px > 0) tail = enqueueIfDark(argb, px - 1, py, w, visited, queue, tail);
+            if (px + 1 < w) tail = enqueueIfDark(argb, px + 1, py, w, visited, queue, tail);
+            if (py > 0) tail = enqueueIfDark(argb, px, py - 1, w, visited, queue, tail);
+            if (py + 1 < h) tail = enqueueIfDark(argb, px, py + 1, w, visited, queue, tail);
+        }
+
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int pos = y * w + x;
+                if (!visited[pos]) {
+                    continue;
+                }
+                // Preserve a crisp 1px dark outline right against lighter character fills.
+                boolean bordersCharacter = hasBrightNeighbor(argb, x, y, w, h, visited);
+                if (bordersCharacter) {
+                    int rgb = argb.getRGB(x, y) & 0x00FFFFFF;
+                    argb.setRGB(x, y, 0xC8000000 | rgb);
+                } else {
+                    argb.setRGB(x, y, 0);
+                }
+            }
+        }
+        return argb;
+    }
+
+    private static int enqueueIfDark(
+            BufferedImage img, int x, int y, int w, boolean[] visited, int[] queue, int tail) {
+        int pos = y * w + x;
+        if (visited[pos]) {
+            return tail;
+        }
+        int rgb = img.getRGB(x, y);
+        int r = (rgb >>> 16) & 0xFF;
+        int g = (rgb >>> 8) & 0xFF;
+        int b = rgb & 0xFF;
+        if (r <= 24 && g <= 24 && b <= 24) {
+            visited[pos] = true;
+            queue[tail++] = pos;
+        }
+        return tail;
+    }
+
+    private static boolean hasBrightNeighbor(
+            BufferedImage img, int x, int y, int w, int h, boolean[] visited) {
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx == 0 && dy == 0) {
+                    continue;
+                }
+                int nx = x + dx;
+                int ny = y + dy;
+                if (nx < 0 || nx >= w || ny < 0 || ny >= h || visited[ny * w + nx]) {
+                    continue;
+                }
+                int rgb = img.getRGB(nx, ny);
+                int r = (rgb >>> 16) & 0xFF;
+                int g = (rgb >>> 8) & 0xFF;
+                int b = rgb & 0xFF;
+                if (r > 40 || g > 40 || b > 40) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static Map<String, BufferedImage> cropCharacterMargins(Map<String, BufferedImage> rawSprites) {
         Map<String, BufferedImage> cropped = new LinkedHashMap<>();
         for (Map.Entry<String, BufferedImage> entry : rawSprites.entrySet()) {
@@ -1815,6 +2053,10 @@ public class GameWindow extends JFrame {
             this.currentPeriod = period;
             spritePanel.setImage(sprite, "Mood: " + capitalize(mood));
             repaint();
+        }
+
+        void setSpriteOnly(BufferedImage sprite) {
+            spritePanel.setImage(sprite, moodLabel.getText());
         }
 
         @Override
