@@ -91,6 +91,8 @@ public class GameWindow extends JFrame {
 
     private static final String CARD_ROOM = "ROOM";
     private static final String CARD_ENDING = "ENDING";
+    private static final String FRONT_SCREEN = "FRONT";
+    private static final String GAME_SCREEN = "GAME";
 
     private static final Color BG_DARK = new Color(24, 28, 38);
     private static final Color BG_PANEL = new Color(34, 40, 54);
@@ -116,6 +118,7 @@ public class GameWindow extends JFrame {
             cropToOpaqueBounds(loadImage("assets/ui/Notif.png"), 12, 150), 72);
 
     private JLabel dayClockLabel;
+    private JLabel programLabel;
     private JLabel apLabel;
     private JLabel workLabel;
     private JLabel moodLabel;
@@ -125,16 +128,21 @@ public class GameWindow extends JFrame {
     private BedroomPanel bedroomPanel;
     private AssignmentChecklist assignmentChecklist;
     private JPanel endingContainer;
+    private final CardLayout screenCards = new CardLayout();
+    private final JPanel screens = new JPanel(screenCards);
+    private GameMenu gameMenu;
+    private JToggleButton muteButton;
+    private boolean playing;
 
     public GameWindow() {
-        super("OOP-GAME — Sem Break Survival");
+        super("CICTrouble — A Student Life RPG");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setUndecorated(true);
         setResizable(false);
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowOpened(WindowEvent event) {
-                refreshRoomMusic();
+                soundtrack.play("morning", true);
             }
 
             @Override
@@ -146,8 +154,6 @@ public class GameWindow extends JFrame {
         loadCharacterSprites();
         loadItemSprites();
         initComponents();
-        startNewGame();
-
         setBounds(getGraphicsConfiguration().getBounds());
     }
 
@@ -177,12 +183,15 @@ public class GameWindow extends JFrame {
     }
 
     private void initComponents() {
-        setLayout(new BorderLayout(0, 8));
-        getContentPane().setBackground(BG_DARK);
-
-        add(buildNorthPanel(), BorderLayout.NORTH);
-        add(buildCenterPanel(), BorderLayout.CENTER);
-        add(buildSouthPanel(), BorderLayout.SOUTH);
+        gameMenu = new GameMenu(soundtrack, GameWindow::loadImage, this::startNewGame, this::dispose);
+        JPanel gameplay = new JPanel(new BorderLayout(0, 8));
+        gameplay.setBackground(BG_DARK);
+        gameplay.add(buildNorthPanel(), BorderLayout.NORTH);
+        gameplay.add(buildCenterPanel(), BorderLayout.CENTER);
+        gameplay.add(buildSouthPanel(), BorderLayout.SOUTH);
+        screens.add(gameMenu, FRONT_SCREEN);
+        screens.add(gameplay, GAME_SCREEN);
+        setContentPane(screens);
     }
 
     private JPanel buildNorthPanel() {
@@ -201,6 +210,11 @@ public class GameWindow extends JFrame {
         rightHeader.setOpaque(false);
         rightHeader.setLayout(new BoxLayout(rightHeader, BoxLayout.X_AXIS));
 
+        programLabel = new JLabel();
+        programLabel.setForeground(TEXT_LIGHT);
+        programLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
+        programLabel.setBorder(new EmptyBorder(0, 0, 0, 14));
+
         apLabel = new JLabel("AP: 8 / 8");
         apLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
         apLabel.setForeground(HEALTHY_GREEN);
@@ -218,7 +232,7 @@ public class GameWindow extends JFrame {
         newGameButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         newGameButton.addActionListener(e -> confirmNewGame());
 
-        JToggleButton muteButton = new JToggleButton("Mute Music");
+        muteButton = new JToggleButton("Mute Music");
         muteButton.setFocusPainted(false);
         muteButton.setBackground(BG_CARD);
         muteButton.setForeground(TEXT_LIGHT);
@@ -231,6 +245,7 @@ public class GameWindow extends JFrame {
         exitButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         exitButton.addActionListener(e -> dispose());
 
+        rightHeader.add(programLabel);
         rightHeader.add(apLabel);
         rightHeader.add(workLabel);
         rightHeader.add(muteButton);
@@ -329,7 +344,7 @@ public class GameWindow extends JFrame {
         if (game != null && !game.isOver()) {
             int choice = JOptionPane.showConfirmDialog(
                     this,
-                    "Restart the 5-day sem break from Day 1?",
+                    "Restart the five-day modular learning period from Day 1?",
                     "New Game",
                     JOptionPane.YES_NO_OPTION
             );
@@ -337,21 +352,73 @@ public class GameWindow extends JFrame {
                 return;
             }
         }
-        startNewGame();
+        chooseNewProgram();
     }
 
-    private void startNewGame() {
-        game = new Game();
+    private void chooseNewProgram() {
+        playing = false;
+        screenCards.show(screens, FRONT_SCREEN);
+        gameMenu.showPicker();
+        soundtrack.play("morning", true);
+    }
+
+    private void startNewGame(StudentProgram program) {
+        game = new Game(program);
         completedAssignmentIds.clear();
         buildTaskMenus();
         assignmentChecklist.setAssignments(subjectAssignments);
         logArea.setText("");
-        appendLog("Day 1 begins at 08:00. Survive 5 days, complete all 10 assignments, and keep all stats >= 50!");
+        appendLog("Day 1 begins at 08:00. Complete all 10 assignments in 5 days and keep every stat at 50 or higher.");
         appendLog("You get 8 Action Points (AP) per day. Most actions cost 1 AP; naps restore +2 AP and overnight sleep refills AP.");
         appendLog("Hover over a room object to see its name, then click it to choose an action.");
+        appendLog(program.name() + " · " + program.ability() + ": " + program.description());
+        muteButton.setSelected(soundtrack.isMuted());
         bedroomPanel.moveTo("Center", false);
         centerCards.show(centerPanel, CARD_ROOM);
+        playing = true;
+        screenCards.show(screens, GAME_SCREEN);
         refreshUI();
+        fadeIntoBedroom();
+    }
+
+    private void fadeIntoBedroom() {
+        long started = System.nanoTime();
+        int duration = 700;
+        JPanel curtain = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics graphics) {
+                double progress = Math.min(1.0, (System.nanoTime() - started) / (duration * 1_000_000.0));
+                graphics.setColor(new Color(0, 0, 0, (int) (255 * (1 - progress))));
+                graphics.fillRect(0, 0, getWidth(), getHeight());
+            }
+        };
+        curtain.setOpaque(false);
+        curtain.addMouseListener(new MouseAdapter() {});
+        curtain.setFocusable(true);
+        curtain.setFocusTraversalKeysEnabled(false);
+        setGlassPane(curtain);
+        curtain.setVisible(true);
+        curtain.requestFocusInWindow();
+        new Timer(20, event -> {
+            if ((System.nanoTime() - started) / 1_000_000 < duration && isDisplayable()) {
+                curtain.repaint();
+                return;
+            }
+            ((Timer) event.getSource()).stop();
+            curtain.setVisible(false);
+            if (!isShowing()) return;
+            Object[] options = {"Start Day 1"};
+            JOptionPane.showOptionDialog(this,
+                    """
+                    Complete all 10 assignments before Day 5 ends.
+                    Keep every stat at 50 or higher for SIGNAL: CONNECTED.
+
+                    Most actions cost time and AP. Use the bed to recover AP,
+                    and check the panel on the left to see which assignments remain.
+                    """,
+                    "Day 1 · Modular learning", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE,
+                    null, options, options[0]);
+        }).start();
     }
 
     private void buildTaskMenus() {
@@ -571,7 +638,7 @@ public class GameWindow extends JFrame {
         if (preview.immediateBurnout()) {
             cost = "Burnout ends the game";
         } else if (preview.overnight()) {
-            cost = preview.nextMorning() ? "Until 08:00 next day · 0 AP · Refills AP" : "Until break ends · 0 AP";
+            cost = preview.nextMorning() ? "Until 08:00 next day · 0 AP · Refills AP" : "Until Day 5 ends · 0 AP";
         } else if (task.actionPointRestore(game.getHour()) > 0) {
             cost += " · Restores up to " + task.actionPointRestore(game.getHour()) + " AP";
         }
@@ -593,6 +660,14 @@ public class GameWindow extends JFrame {
         }
         if (task instanceof CodeTask) {
             String note = "Sanity and motivation vary by answers";
+            plainEffects.add(note);
+            coloredEffects.add(note);
+        }
+        StudentProgram program = game.getPlayer().getProgram();
+        boolean chanceToChange = program == StudentProgram.BSEMC || program == StudentProgram.BLIS
+                || (task instanceof CodeTask && (program == StudentProgram.BSIT || program == StudentProgram.BSCS));
+        if (chanceToChange) {
+            String note = program.name() + " ability may change the result";
             plainEffects.add(note);
             coloredEffects.add(note);
         }
@@ -623,6 +698,7 @@ public class GameWindow extends JFrame {
                 completedAssignmentIds.add(codeTask.getAssignmentId());
             }
             appendLog(stamp + " " + outcome);
+            game.getPlayer().takeProgramNotices().forEach(this::appendLog);
             refreshUI();
 
             // Engine flags a bathroom event after non-terminal tasks; resolve it before the next action.
@@ -658,13 +734,20 @@ public class GameWindow extends JFrame {
     }
 
     private void promptBathroomChoice() {
+        Player player = game.getPlayer();
+        StudentProgram program = player.getProgram();
+        int motivationBefore = player.get(Stat.MOTIVATION);
+        int sanityBefore = player.get(Stat.SANITY);
+        int motivationCost = program.deterministicChange(Stat.MOTIVATION, -3);
+        int sanityCost = program.deterministicChange(Stat.SANITY, -5);
         Object[] options = {
                 "Go to Bathroom (" + Game.BATHROOM_BREAK_HOURS + "h, 0 AP)",
-                "Hold It In (-3 Motivation, -5 Sanity)"
+                "Hold It In (" + motivationCost + " Motivation, " + sanityCost + " Sanity)"
         };
         int choice = JOptionPane.showOptionDialog(
                 this,
-                "You suddenly need to use the bathroom!\nTake a quick break or keep pushing through?",
+                "You suddenly need to use the bathroom!\nTake a quick break or keep pushing through?"
+                        + (program == StudentProgram.BLIS ? "\nDamage Control may soften the stat loss." : ""),
                 "Bathroom Break",
                 JOptionPane.DEFAULT_OPTION,
                 JOptionPane.QUESTION_MESSAGE,
@@ -678,8 +761,10 @@ public class GameWindow extends JFrame {
         if (goesToBathroom) {
             appendLog("  -> Took a bathroom break (" + Game.BATHROOM_BREAK_HOURS + "h, 0 AP).");
         } else {
-            appendLog("  -> Ignored the bathroom urge (-3 Motivation, -5 Sanity).");
+            appendLog("  -> Ignored the bathroom urge (" + (player.get(Stat.MOTIVATION) - motivationBefore)
+                    + " Motivation, " + (player.get(Stat.SANITY) - sanityBefore) + " Sanity).");
         }
+        player.takeProgramNotices().forEach(this::appendLog);
     }
 
     private int askCodeQuestion(String question, String[] options) {
@@ -1005,9 +1090,11 @@ public class GameWindow extends JFrame {
     private void refreshUI() {
         Player player = game.getPlayer();
         String hourText = game.isOver() && game.getHour() == 24
-                ? "24:00 (Break Ended)"
+                ? "24:00 (Day 5 Ended)"
                 : String.format("%02d:00 (%s)", game.getHour(), game.period());
         dayClockLabel.setText("Day " + game.getDay() + " of 5  |  " + hourText);
+        programLabel.setText(game.getPlayer().getProgram().name());
+        programLabel.setToolTipText(game.getPlayer().getProgram().description());
 
         int ap = game.getActionPoints();
         int maxAp = game.getMaxActionPoints();
@@ -1046,7 +1133,7 @@ public class GameWindow extends JFrame {
     }
 
     private void refreshRoomMusic() {
-        if (isShowing() && !game.isOver()) {
+        if (playing && isShowing() && !game.isOver()) {
             soundtrack.play(game.period().toLowerCase(Locale.ROOT), true);
         }
     }
@@ -1105,7 +1192,7 @@ public class GameWindow extends JFrame {
             case GOOD -> "All 5 stats finished at 50 or above and all 10 assignments were completed.";
             case NEUTRAL -> "Completed " + player.getWorkDone() + "/10 assignments, but at least one stat fell below 50.";
             case BAD -> player.isBurnedOut()
-                    ? "Sanity dropped to 0 before the break ended."
+                    ? "Sanity dropped to 0 before Day 5 ended."
                     : "Finished only " + player.getWorkDone() + " of 10 required assignments.";
         };
 
@@ -1131,7 +1218,7 @@ public class GameWindow extends JFrame {
         playAgainBtn.setForeground(Color.WHITE);
         playAgainBtn.setFocusPainted(false);
         playAgainBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        playAgainBtn.addActionListener(e -> startNewGame());
+        playAgainBtn.addActionListener(e -> chooseNewProgram());
 
         JPanel btnRow = new JPanel();
         btnRow.setOpaque(false);

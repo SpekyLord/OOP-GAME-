@@ -407,6 +407,11 @@ public class CodeTask extends Task {
 
     @Override
     protected String apply(Player player, int hourNow) {
+        return applyTurn(player, hourNow).message();
+    }
+
+    @Override
+    protected Outcome applyTurn(Player player, int hourNow) {
         List<Puzzle> selectedQuestions = pickSubset(questionPool, questionCount);
         List<PracticalTask> selectedPracticals = pickSubset(practicalPool, practicalCount);
         int totalItems = selectedQuestions.size() + selectedPracticals.size();
@@ -432,11 +437,12 @@ public class CodeTask extends Task {
 
                 // Negative or out-of-range index means the player canceled or closed the dialog.
                 if (choice < 0 || choice >= options.length) {
-                    return getName() + " canceled. No work credit earned.";
+                    return new Outcome(getName() + " canceled. No work credit earned.", false);
                 }
 
                 if (choice == puzzle.getCorrectIndex()) {
                     correctCount++;
+                    player.gradeMajorItem(true, 0, 0);
                     feedback = "Correct! (+" + RIGHT_SANITY_GAIN + " Sanity, +"
                             + RIGHT_MOTIVATION_GAIN + " Motivation)\n\n";
                     itemNumber++;
@@ -449,13 +455,13 @@ public class CodeTask extends Task {
                 } else {
                     // Only the final failed attempt counts as 1 wrong answer and deducts stats.
                     wrongCount++;
-                    totalSanityLoss += sanityPenalty;
-                    totalMotivationLoss += WRONG_MOTIVATION;
-                    String failMessage = applyWrongPenalty(player, sanityPenalty);
-                    if (failMessage != null) {
-                        return failMessage;
+                    var loss = player.gradeMajorItem(false, sanityPenalty, WRONG_MOTIVATION);
+                    totalSanityLoss += loss.get(Stat.SANITY);
+                    totalMotivationLoss += loss.get(Stat.MOTIVATION);
+                    if (player.isBurnedOut()) {
+                        return new Outcome(getName() + " failed — sanity hit 0!", false);
                     }
-                    feedback = buildFailedItemFeedback(sanityPenalty, isNight);
+                    feedback = buildFailedItemFeedback(loss.get(Stat.SANITY), loss.get(Stat.MOTIVATION), isNight);
                     itemNumber++;
                     break;
                 }
@@ -478,7 +484,7 @@ public class CodeTask extends Task {
                 if (textAsker != null) {
                     String typed = textAsker.askCode(prompt, currentCode);
                     if (typed == null) {
-                        return getName() + " canceled. No work credit earned.";
+                        return new Outcome(getName() + " canceled. No work credit earned.", false);
                     }
                     // Keep the player's latest code in the editor across retries.
                     currentCode = typed;
@@ -489,13 +495,14 @@ public class CodeTask extends Task {
                     String[] options = practical.getFallbackOptions();
                     int choice = asker.ask(prompt, options);
                     if (choice < 0 || choice >= options.length) {
-                        return getName() + " canceled. No work credit earned.";
+                        return new Outcome(getName() + " canceled. No work credit earned.", false);
                     }
                     solved = (choice == practical.getCorrectOptionIndex());
                 }
 
                 if (solved) {
                     correctCount++;
+                    player.gradeMajorItem(true, 0, 0);
                     feedback = "Correct! Code passed (+" + RIGHT_SANITY_GAIN + " Sanity, +"
                             + RIGHT_MOTIVATION_GAIN + " Motivation).\n\n";
                     itemNumber++;
@@ -507,13 +514,13 @@ public class CodeTask extends Task {
                     feedback = buildRetryFeedback(retries, checkHint);
                 } else {
                     wrongCount++;
-                    totalSanityLoss += sanityPenalty;
-                    totalMotivationLoss += WRONG_MOTIVATION;
-                    String failMessage = applyWrongPenalty(player, sanityPenalty);
-                    if (failMessage != null) {
-                        return failMessage;
+                    var loss = player.gradeMajorItem(false, sanityPenalty, WRONG_MOTIVATION);
+                    totalSanityLoss += loss.get(Stat.SANITY);
+                    totalMotivationLoss += loss.get(Stat.MOTIVATION);
+                    if (player.isBurnedOut()) {
+                        return new Outcome(getName() + " failed — sanity hit 0!", false);
                     }
-                    feedback = buildFailedItemFeedback(sanityPenalty, isNight);
+                    feedback = buildFailedItemFeedback(loss.get(Stat.SANITY), loss.get(Stat.MOTIVATION), isNight);
                     itemNumber++;
                     break;
                 }
@@ -521,16 +528,16 @@ public class CodeTask extends Task {
         }
 
         if (correctCount == 0) {
-            return "Finished " + getName() + " with 0/" + totalItems + " right ("
+            return new Outcome("Finished " + getName() + " with 0/" + totalItems + " right ("
                     + wrongCount + " wrong | Total loss: " + totalSanityLoss + " Sanity, "
-                    + totalMotivationLoss + " Motivation). No work credit earned.";
+                    + totalMotivationLoss + " Motivation). No work credit earned.", true);
         }
 
         // Player.completeWork returns false if this assignmentId was already finished.
         boolean firstTime = player.completeWork(assignmentId);
         if (!firstTime) {
-            return "Practiced " + getName() + " again (" + correctCount + "/" + totalItems
-                    + " right, " + wrongCount + " wrong — already completed, no extra credit).";
+            return new Outcome("Practiced " + getName() + " again (" + correctCount + "/" + totalItems
+                    + " right, " + wrongCount + " wrong — already completed, no extra credit).", true);
         }
 
         boolean cleanPass = (wrongCount == 0 && correctCount == totalItems);
@@ -543,9 +550,9 @@ public class CodeTask extends Task {
                 ? " Loss: " + totalSanityLoss + " Sanity, " + totalMotivationLoss + " Motivation."
                 : "";
         String bonusText = cleanPass ? " Clean pass bonus!" : "";
-        return "Completed " + getName() + " (" + correctCount + "/" + totalItems + " right, "
+        return new Outcome("Completed " + getName() + " (" + correctCount + "/" + totalItems + " right, "
                 + wrongCount + " wrong)." + lossNote + " Gain: +" + sanityGain + " Sanity, +"
-                + motivationGain + " Motivation." + bonusText + " Work done: " + player.getWorkDone() + ".";
+                + motivationGain + " Motivation." + bonusText + " Work done: " + player.getWorkDone() + ".", true);
     }
 
     private <T> List<T> pickSubset(List<T> pool, int count) {
@@ -560,15 +567,6 @@ public class CodeTask extends Task {
         return picked.subList(0, count);
     }
 
-    private String applyWrongPenalty(Player player, int sanityPenalty) {
-        player.change(Stat.SANITY, sanityPenalty);
-        player.change(Stat.MOTIVATION, WRONG_MOTIVATION);
-        if (player.isBurnedOut()) {
-            return getName() + " failed — sanity hit 0!";
-        }
-        return null;
-    }
-
     private static String buildRetryFeedback(int retries, String checkHint) {
         String tryText = (retries == MAX_RETRIES) ? "final try!" : "try again!";
         String hintLine = (checkHint == null || checkHint.isBlank()) ? "" : "\n" + checkHint;
@@ -576,9 +574,9 @@ public class CodeTask extends Task {
                 + hintLine + "\n\n";
     }
 
-    private static String buildFailedItemFeedback(int sanityPenalty, boolean isNight) {
+    private static String buildFailedItemFeedback(int sanityPenalty, int motivationPenalty, boolean isNight) {
         String nightText = isNight ? " [Night fatigue]" : "";
-        return "Incorrect — out of retries (" + sanityPenalty + " Sanity, " + WRONG_MOTIVATION
+        return "Incorrect — out of retries (" + sanityPenalty + " Sanity, " + motivationPenalty
                 + " Motivation)" + nightText + ". Moving to the next item.\n\n";
     }
 

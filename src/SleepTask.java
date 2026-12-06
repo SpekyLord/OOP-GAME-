@@ -63,7 +63,7 @@ public class SleepTask extends Task {
 
     @Override
     protected String apply(Player player, int hourNow) {
-        directStatChanges(hourNow).forEach(player::change);
+        player.applyEffects(directStatChanges(hourNow));
         if (hourNow < NOON) {
             return "Took a 2-hour daytime nap (+25 Energy, +5 Sanity, +2 AP).";
         }

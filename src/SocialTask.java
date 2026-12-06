@@ -32,9 +32,7 @@ public class SocialTask extends Task {
 
     @Override
     protected String apply(Player player, int hourNow) {
-        for (Map.Entry<Stat, Integer> entry : effects.entrySet()) {
-            player.change(entry.getKey(), entry.getValue());
-        }
+        player.applyEffects(effects);
         return completionMessage;
     }
 

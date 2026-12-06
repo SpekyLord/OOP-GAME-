@@ -18,7 +18,7 @@ public class Game {
     private static final int BATHROOM_CHANCE_PERCENT = 15;
     private static final int MAX_ACTION_POINTS = 8;
 
-    private final Player player = new Player();
+    private final Player player;
     private final Random random;
     private final EnumMap<FridgeItem, Integer> fridgeStock = new EnumMap<>(FridgeItem.class);
     private int day = 1;
@@ -32,7 +32,16 @@ public class Game {
     }
 
     Game(Random random) {
+        this(StudentProgram.NONE, random, new Random());
+    }
+
+    Game(StudentProgram program) {
+        this(program, new Random(), new Random());
+    }
+
+    Game(StudentProgram program, Random random, Random programRandom) {
         this.random = Objects.requireNonNull(random, "random");
+        player = new Player(program, programRandom);
         for (FridgeItem item : FridgeItem.values()) {
             fridgeStock.put(item, item.startingServings());
         }
@@ -73,13 +82,18 @@ public class Game {
     ActionPreview previewAction(Task task) {
         TaskTiming timing = timingFor(task);
         Map<Stat, Integer> directChanges = task.directStatChanges(hour);
+        StudentProgram program = player.getProgram();
+        int sanityChange = program.deterministicChange(Stat.SANITY, directChanges.getOrDefault(Stat.SANITY, 0));
+        int strongestSurvivalChance = program == StudentProgram.BLIS && sanityChange < 0
+                ? Math.floorDiv(sanityChange, 2) : sanityChange;
         boolean immediateBurnout = !isOver() && Player.clampStatValue(
-                (long) player.get(Stat.SANITY) + directChanges.getOrDefault(Stat.SANITY, 0)) == 0;
+                (long) player.get(Stat.SANITY) + strongestSurvivalChance) == 0;
         double drainFactor = task.drainFactor();
         Map<Stat, Integer> statChanges = new EnumMap<>(Stat.class);
         for (Stat stat : Stat.values()) {
             int before = player.get(stat);
-            int afterTask = Player.clampStatValue((long) before + directChanges.getOrDefault(stat, 0));
+            int baseChange = program.deterministicChange(stat, directChanges.getOrDefault(stat, 0));
+            int afterTask = Player.clampStatValue((long) before + baseChange);
             int drain = immediateBurnout ? 0 : timeDrain(stat, timing.hoursElapsed(), drainFactor);
             int netChange = Player.clampStatValue((long) afterTask - drain) - before;
             if (netChange != 0) {
@@ -122,12 +136,16 @@ public class Game {
             );
         }
 
-        String message = task.perform(player, hour);
+        Map<Stat, Integer> before = player.captureCreativeSparkBaseline();
+        Task.Outcome outcome = task.performTurn(player, hour);
         if (fridgeItem != null) {
             fridgeStock.put(fridgeItem, fridgeStock.get(fridgeItem) - 1);
         }
         if (isOver()) {
-            return message;
+            return outcome.message();
+        }
+        if (outcome.completed()) {
+            player.awardCreativeSpark(before);
         }
 
         actionPoints = Math.min(MAX_ACTION_POINTS, Math.max(0, actionPoints - apCost + apRestore));
@@ -135,7 +153,7 @@ public class Game {
         drainStats(timing.hoursElapsed(), drainFactor);
         advanceClock(timing.hoursToAdvance());
         bathroomPending = !isOver() && random.nextInt(100) < BATHROOM_CHANCE_PERCENT;
-        return message;
+        return outcome.message();
     }
 
     private record TaskTiming(int hoursToAdvance, int hoursElapsed, boolean overnight) {}
@@ -163,12 +181,14 @@ public class Game {
     }
 
     private void drainStats(int hoursElapsed, double drainFactor) {
+        Map<Stat, Integer> drainEffects = new EnumMap<>(Stat.class);
         for (Stat stat : Stat.values()) {
             int drain = timeDrain(stat, hoursElapsed, drainFactor);
             if (drain != 0) {
-                player.change(stat, -drain);
+                drainEffects.put(stat, -drain);
             }
         }
+        player.applyEffects(drainEffects);
     }
 
     private static int timeDrain(Stat stat, int hoursElapsed, double drainFactor) {
@@ -203,8 +223,7 @@ public class Game {
         if (goesToBathroom) {
             advanceClock(BATHROOM_BREAK_HOURS);
         } else {
-            player.change(Stat.MOTIVATION, -3);
-            player.change(Stat.SANITY, -5);
+            player.applyEffects(Map.of(Stat.MOTIVATION, -3, Stat.SANITY, -5));
         }
     }
 

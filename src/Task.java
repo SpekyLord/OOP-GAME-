@@ -17,11 +17,21 @@ public abstract class Task {
     }
 
     public final String perform(Player player, int hourNow) throws TaskBlockedException {
+        return performTurn(player, hourNow).message();
+    }
+
+    record Outcome(String message, boolean completed) {}
+
+    final Outcome performTurn(Player player, int hourNow) throws TaskBlockedException {
         if (needsEnergy && player.get(Stat.ENERGY) == 0) {
             throw new TaskBlockedException(name + " requires energy. Rest before trying again.");
         }
 
-        return apply(player, hourNow);
+        return applyTurn(player, hourNow);
+    }
+
+    protected Outcome applyTurn(Player player, int hourNow) {
+        return new Outcome(apply(player, hourNow), true);
     }
 
     protected abstract String apply(Player player, int hourNow);

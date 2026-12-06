@@ -16,6 +16,7 @@ Art by Jules. The character art, bedroom backgrounds, ending illustrations, and 
 | `BSCS.mp4` | `characters/BSCS.mp4` | Full-body character clip reserved for future use |
 | `Notif.png` | `ui/Notif.png` | Bathroom notification |
 | `Checklist.jpg` | `ui/Checklist.jpg` | In-game assignment checklist |
+| Program portraits and full-body exports | `characters/programs/` | BSIT, BSCS, BSIS, BSEMC, and BLIS selection art. The source clips are stored with the program art, with the original BSCS clip at `characters/BSCS.mp4`. |
 
 The kitchen folder in the archive was empty.
 

@@ -1,10 +1,17 @@
 # OOP-GAME-
 
 CIT 240 Object-Oriented Programming final output: a Java Swing slice-of-life RPG about an ICT student
-surviving a 5-day sem break. Balance hunger, hydration, energy, motivation and sanity while finishing
+getting through five days of modular learning before the semester break. Balance hunger, hydration, energy, motivation and sanity while finishing
 assignments. Three endings: SIGNAL: CONNECTED, ANOTHER DAY, BURNED OUT.
 
-**Status:** Java source and tests are comment stubs. The team has an [implementation plan](docs/ImplementationPlan.md) and [imported game art](assets/README.md).
+Run from the repo root with JDK 17. Choose **Play** to select a program, or **Settings** to adjust the soundtrack.
+
+```powershell
+javac -encoding UTF-8 -d out src/*.java
+java -cp out Main
+```
+
+See the [asset inventory](assets/README.md) for the room art, program portraits, and music.
 
 ```
 OOP-GAME-/

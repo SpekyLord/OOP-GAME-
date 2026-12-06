@@ -22,6 +22,7 @@ final class GameSoundtrack {
     private String track;
     private boolean loops;
     private boolean muted;
+    private int volume = 100;
     private Clip clip;
 
     GameSoundtrack(Path audioDirectory) {
@@ -46,16 +47,33 @@ final class GameSoundtrack {
         }
     }
 
+    boolean isMuted() { return muted; }
+
+    int volume() { return volume; }
+
+    void setVolume(int value) {
+        int previous = volume;
+        volume = Math.max(0, Math.min(100, value));
+        if (volume == previous || muted || audioWorker.isShutdown()) return;
+        if (previous == 0 || volume == 0) {
+            queuePlayback();
+        } else {
+            int nextVolume = volume;
+            audioWorker.execute(() -> applyGain(nextVolume));
+        }
+    }
+
     private void queuePlayback() {
         if (audioDirectory == null || audioWorker.isShutdown()) {
             return;
         }
-        String nextTrack = muted ? null : track;
+        String nextTrack = muted || volume == 0 ? null : track;
         boolean nextLoops = loops;
-        audioWorker.execute(() -> switchTrack(nextTrack, nextLoops));
+        int nextVolume = volume;
+        audioWorker.execute(() -> switchTrack(nextTrack, nextLoops, nextVolume));
     }
 
-    private void switchTrack(String nextTrack, boolean nextLoops) {
+    private void switchTrack(String nextTrack, boolean nextLoops, int nextVolume) {
         stopClip();
         if (nextTrack == null) {
             return;
@@ -65,10 +83,7 @@ final class GameSoundtrack {
         try (AudioInputStream stream = AudioSystem.getAudioInputStream(audioFile.toFile())) {
             clip = AudioSystem.getClip();
             clip.open(stream);
-            if (clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
-                FloatControl gain = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
-                gain.setValue(Math.max(gain.getMinimum(), Math.min(-12, gain.getMaximum())));
-            }
+            applyGain(nextVolume);
             if (nextLoops) {
                 clip.loop(Clip.LOOP_CONTINUOUSLY);
             } else {
@@ -77,6 +92,14 @@ final class GameSoundtrack {
         } catch (IOException | UnsupportedAudioFileException | LineUnavailableException | IllegalArgumentException error) {
             stopClip();
             System.err.println("Couldn't play " + audioFile + ": " + error.getMessage());
+        }
+    }
+
+    private void applyGain(int level) {
+        if (clip != null && clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
+            FloatControl gain = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
+            float decibels = -12 + (float) (20 * Math.log10(level / 100.0));
+            gain.setValue(Math.max(gain.getMinimum(), Math.min(decibels, gain.getMaximum())));
         }
     }
 
