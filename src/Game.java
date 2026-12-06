@@ -7,6 +7,8 @@ import java.util.Random;
 public class Game {
 
     static final int BATHROOM_BREAK_HOURS = 1;
+    static final int BATHROOM_HOLD_MOTIVATION = -3;
+    static final int BATHROOM_HOLD_SANITY = -5;
 
     private static final int TOTAL_DAYS = 5;
     private static final int STARTING_HOUR = 8;
@@ -223,7 +225,8 @@ public class Game {
         if (goesToBathroom) {
             advanceClock(BATHROOM_BREAK_HOURS);
         } else {
-            player.applyEffects(Map.of(Stat.MOTIVATION, -3, Stat.SANITY, -5));
+            player.applyEffects(Map.of(Stat.MOTIVATION, BATHROOM_HOLD_MOTIVATION,
+                    Stat.SANITY, BATHROOM_HOLD_SANITY));
         }
     }
 

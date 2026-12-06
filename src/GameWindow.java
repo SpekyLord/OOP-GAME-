@@ -810,16 +810,46 @@ public class GameWindow extends JFrame {
         StudentProgram program = player.getProgram();
         int motivationBefore = player.get(Stat.MOTIVATION);
         int sanityBefore = player.get(Stat.SANITY);
-        int motivationCost = program.deterministicChange(Stat.MOTIVATION, -3);
-        int sanityCost = program.deterministicChange(Stat.SANITY, -5);
+        int motivationCost = Math.max(-motivationBefore,
+                program.deterministicChange(Stat.MOTIVATION, Game.BATHROOM_HOLD_MOTIVATION));
+        int sanityCost = Math.max(-sanityBefore,
+                program.deterministicChange(Stat.SANITY, Game.BATHROOM_HOLD_SANITY));
         String stamp = String.format("Day %d · %02d:00 · Bathroom", game.getDay(), game.getHour());
-        int choice = GameDialog.choose(this, "Bathroom Break",
-                "Go: " + Game.BATHROOM_BREAK_HOURS + "h · 0 AP"
-                        + "\nHold it: " + motivationCost + " Motivation · " + sanityCost + " Sanity"
-                        + (program == StudentProgram.BLIS ? "\nDamage Control may reduce the penalty." : ""),
-                bathroomNotificationIcon, "Go to Bathroom", "Hold It In");
+        GameDialog dialog = new GameDialog(this, "Bathroom Break");
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JPanel body = new JPanel(new BorderLayout(0, 10));
+        body.setOpaque(false);
+        body.add(new JLabel(bathroomNotificationIcon, SwingConstants.CENTER), BorderLayout.NORTH);
 
-        boolean goesToBathroom = (choice != 1);
+        JButton go = bathroomOption("Go to Bathroom", Game.BATHROOM_BREAK_HOURS, "No stat changes", false);
+        String holdEffects = ("Motivation " + motivationCost + " · Sanity " + sanityCost).replace('-', '−');
+        JButton hold = bathroomOption("Hold It In", 0, holdEffects, true);
+        JPanel choices = new JPanel(new GridLayout(1, 2, 10, 0));
+        choices.setOpaque(false);
+        choices.add(go);
+        choices.add(hold);
+        body.add(choices, BorderLayout.CENTER);
+        if (program == StudentProgram.BLIS) {
+            JLabel note = new JLabel("Damage Control may reduce the penalty for holding it in.", SwingConstants.CENTER);
+            note.setForeground(TEXT_MUTED);
+            note.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+            body.add(note, BorderLayout.SOUTH);
+        }
+
+        boolean[] choseHold = {false};
+        go.addActionListener(event -> dialog.dispose());
+        hold.addActionListener(event -> {
+            choseHold[0] = true;
+            dialog.dispose();
+        });
+        dialog.setBody(body);
+        dialog.getRootPane().setDefaultButton(go);
+        dialog.pack();
+        dialog.setLocationRelativeTo(this);
+        go.requestFocusInWindow();
+        dialog.setVisible(true);
+
+        boolean goesToBathroom = !choseHold[0];
         game.bathroom(goesToBathroom);
         if (goesToBathroom) {
             activity.append(stamp, "Took a bathroom break (" + Game.BATHROOM_BREAK_HOURS + "h, 0 AP).");
@@ -828,6 +858,17 @@ public class GameWindow extends JFrame {
                     + " Motivation, " + (player.get(Stat.SANITY) - sanityBefore) + " Sanity).");
         }
         player.takeProgramNotices().forEach(this::appendLog);
+    }
+
+    private static JButton bathroomOption(String title, int hours, String effects, boolean penalty) {
+        String cost = hours + "h · 0 AP";
+        String effectColor = penalty ? "#FFAAA3" : "#B6C7CA";
+        JButton button = GameDialog.button("<html><div style='width: 200px; text-align: center'>"
+                + "<b>" + title + "</b><br><font color='#EBC396'>" + cost + "</font><br>"
+                + "<font color='" + effectColor + "'>" + effects + "</font></div></html>", false);
+        button.setActionCommand(title);
+        button.getAccessibleContext().setAccessibleName(title + ". " + cost + ". " + effects);
+        return button;
     }
 
     private int askCodeQuestion(String question, String[] options) {
