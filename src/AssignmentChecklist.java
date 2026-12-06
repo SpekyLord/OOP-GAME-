@@ -14,6 +14,7 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 
 final class AssignmentChecklist extends JPanel {
@@ -27,14 +28,15 @@ final class AssignmentChecklist extends JPanel {
     private static final int ART_BOTTOM = 1900;
     private static final int CONTENT_INSET = 18;
 
-    private static final Color TEXT = new Color(243, 247, 255);
+    private static final Color TEXT = new Color(249, 247, 239);
     private static final Color SECTION_TEXT = new Color(188, 222, 255);
-    private static final Color DONE_MARK = new Color(155, 242, 194);
+    private static final Color DONE_MARK = new Color(115, 211, 168);
     private static final Font ROW_FONT = new Font("SansSerif", Font.PLAIN, 13);
-    private static final Font SECTION_FONT = new Font("SansSerif", Font.BOLD, 12);
+    private static final Font SECTION_FONT = JournalTheme.mono(12);
 
     private final BufferedImage art;
     private final JLabel summary = new JLabel();
+    private final JProgressBar progress = new JProgressBar();
     private final JPanel list = new JPanel();
     private final JScrollPane scroll;
     private final List<AssignmentRow> rows = new ArrayList<>();
@@ -44,13 +46,17 @@ final class AssignmentChecklist extends JPanel {
         setOpaque(false);
         setLayout(null);
         setAlignmentX(LEFT_ALIGNMENT);
-        setPreferredSize(new Dimension(324, 478));
-        setMaximumSize(new Dimension(324, 478));
-        setMinimumSize(new Dimension(324, 0));
+        setPreferredSize(new Dimension(282, 466));
+        setMaximumSize(new Dimension(282, 466));
+        setMinimumSize(new Dimension(282, 0));
         getAccessibleContext().setAccessibleName("Assignment checklist");
 
         summary.setFont(new Font("SansSerif", Font.BOLD, 14));
         summary.setForeground(TEXT);
+        summary.setLabelFor(progress);
+        progress.setBorderPainted(false);
+        progress.setBackground(new Color(62, 76, 99));
+        progress.setForeground(SECTION_TEXT);
 
         list.setOpaque(false);
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
@@ -60,8 +66,10 @@ final class AssignmentChecklist extends JPanel {
         scroll.setOpaque(false);
         scroll.getViewport().setOpaque(false);
         scroll.getVerticalScrollBar().setUnitIncrement(20);
+        JournalTheme.styleScrollbar(scroll.getVerticalScrollBar());
 
         add(summary);
+        add(progress);
         add(scroll);
     }
 
@@ -85,6 +93,7 @@ final class AssignmentChecklist extends JPanel {
             }
         });
         scroll.getVerticalScrollBar().setValue(0);
+        progress.setMaximum(rows.size());
         list.revalidate();
         list.repaint();
     }
@@ -103,6 +112,7 @@ final class AssignmentChecklist extends JPanel {
             case 1 -> "1 assignment remaining";
             default -> remaining + " assignments remaining";
         });
+        progress.setValue(rows.size() - remaining);
     }
 
     @Override
@@ -111,7 +121,8 @@ final class AssignmentChecklist extends JPanel {
         int footerHeight = footerHeight();
         int contentWidth = Math.max(0, getWidth() - 2 * CONTENT_INSET);
         summary.setBounds(CONTENT_INSET, headerHeight - 26, contentWidth, 21);
-        int listTop = headerHeight + 12;
+        progress.setBounds(CONTENT_INSET, headerHeight + 10, contentWidth, 5);
+        int listTop = headerHeight + 24;
         int listHeight = Math.max(0, getHeight() - listTop - footerHeight - 12);
         scroll.setBounds(CONTENT_INSET, listTop, contentWidth, listHeight);
     }
@@ -182,7 +193,7 @@ final class AssignmentChecklist extends JPanel {
         void setCompleted(boolean completed) {
             marker.setText(completed ? "\u2713" : "\u25a1");
             marker.setForeground(completed ? DONE_MARK : SECTION_TEXT);
-            title.setForeground(completed ? SECTION_TEXT : TEXT);
+            title.setForeground(completed ? DONE_MARK : TEXT);
             title.getAccessibleContext().setAccessibleName(assignmentName + (completed ? ", complete" : ", remaining"));
         }
     }

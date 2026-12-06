@@ -1,12 +1,12 @@
 /*
- * GameWindow — the Swing GUI (STUB, no code yet). Extends JFrame.
+ * GameWindow — the Swing gameplay interface. Extends JFrame.
  *
  * Purpose:   Everything the player sees and clicks. Holds NO game rules; it only
  *            calls Game and shows the result.
  * Layout:    NORTH  = day/clock label + 5 status bars (hunger, hydration, energy, motivation, sanity)
  *            CENTER = bedroom panel with clickable objects (bed, phone, desk/laptop, fridge, door)
  *                     and the character sprite showing the current mood
- *            SOUTH  = scrolling message log
+ *            ACTIVITY LOG = right rail on wide displays, footer on smaller displays
  * Behaviour: Clicking an object opens a popup menu of its Tasks (kept in a Map<String, List<Task>>).
  *            Picking one calls Game.run(task). Shows dialogs for code puzzles (via CodeTask.Asker),
  *            the random bathroom pop-up, blocked tasks (TaskBlockedException) and the ending.
@@ -14,6 +14,7 @@
  */
 
 import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -25,7 +26,6 @@ import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JProgressBar;
@@ -34,13 +34,15 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.JToggleButton;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
+import javax.swing.plaf.basic.BasicMenuItemUI;
+import javax.swing.plaf.basic.BasicMenuUI;
+import javax.swing.plaf.basic.BasicSplitPaneUI;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -57,6 +59,8 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Shape;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
@@ -94,18 +98,22 @@ public class GameWindow extends JFrame {
     private static final String FRONT_SCREEN = "FRONT";
     private static final String GAME_SCREEN = "GAME";
 
-    private static final Color BG_DARK = new Color(24, 28, 38);
-    private static final Color BG_PANEL = new Color(34, 40, 54);
-    private static final Color BG_CARD = new Color(43, 50, 68);
-    private static final Color TEXT_LIGHT = new Color(238, 242, 248);
-    private static final Color TEXT_MUTED = new Color(176, 185, 202);
-    private static final Color ACCENT_BLUE = new Color(92, 164, 242);
-    private static final Color HEALTHY_GREEN = new Color(72, 187, 120);
-    private static final Color WARN_AMBER = new Color(236, 173, 56);
-    private static final Color DANGER_RED = new Color(224, 82, 82);
+    private static final Color BG_DARK = JournalTheme.INK;
+    private static final Color BG_PANEL = JournalTheme.PANEL;
+    private static final Color BG_CARD = JournalTheme.SURFACE;
+    private static final Color TEXT_LIGHT = JournalTheme.TEXT;
+    private static final Color TEXT_MUTED = JournalTheme.MUTED;
+    private static final Color GOLD = JournalTheme.BRASS;
+    private static final Color STROKE = JournalTheme.RULE;
+    private static final Color INK = new Color(33, 40, 52);
+    private static final Color HEALTHY_GREEN = new Color(115, 211, 168);
+    private static final Color WARN_AMBER = GOLD;
+    private static final Color DANGER_RED = new Color(255, 140, 139);
+    private static final int WIDE_LAYOUT_MIN_WIDTH = 1440;
 
     private Game game;
     private final Map<Stat, JProgressBar> statBars = new EnumMap<>(Stat.class);
+    private final Map<Stat, JLabel> statValues = new EnumMap<>(Stat.class);
     private final Map<String, List<Task>> taskMenus = new LinkedHashMap<>();
     private final Map<String, List<CodeTask>> subjectAssignments = new LinkedHashMap<>();
     private final Map<String, String> subjectIconKeys = new LinkedHashMap<>();
@@ -120,9 +128,9 @@ public class GameWindow extends JFrame {
     private JLabel dayClockLabel;
     private JLabel programLabel;
     private JLabel apLabel;
-    private JLabel workLabel;
+    private JProgressBar apMeter;
     private JLabel moodLabel;
-    private JTextArea logArea;
+    private final ActivityJournal activity = new ActivityJournal();
     private CardLayout centerCards;
     private JPanel centerPanel;
     private BedroomPanel bedroomPanel;
@@ -131,7 +139,7 @@ public class GameWindow extends JFrame {
     private final CardLayout screenCards = new CardLayout();
     private final JPanel screens = new JPanel(screenCards);
     private GameMenu gameMenu;
-    private JToggleButton muteButton;
+    private JButton muteButton;
     private boolean playing;
 
     public GameWindow() {
@@ -184,26 +192,42 @@ public class GameWindow extends JFrame {
 
     private void initComponents() {
         gameMenu = new GameMenu(soundtrack, GameWindow::loadImage, this::startNewGame, this::dispose);
-        JPanel gameplay = new JPanel(new BorderLayout(0, 8));
+        JPanel gameplay = new JPanel(new BorderLayout(14, 14));
         gameplay.setBackground(BG_DARK);
+        gameplay.setBorder(new EmptyBorder(14, 16, 14, 16));
         gameplay.add(buildNorthPanel(), BorderLayout.NORTH);
         gameplay.add(buildCenterPanel(), BorderLayout.CENTER);
-        gameplay.add(buildSouthPanel(), BorderLayout.SOUTH);
+        gameplay.add(activity, BorderLayout.SOUTH);
+        gameplay.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent event) {
+                boolean wide = gameplay.getWidth() >= WIDE_LAYOUT_MIN_WIDTH;
+                String position = wide ? BorderLayout.EAST : BorderLayout.SOUTH;
+                BorderLayout layout = (BorderLayout) gameplay.getLayout();
+                if (!position.equals(layout.getConstraints(activity))) {
+                    activity.setPreferredSize(wide ? new Dimension(300, 0) : new Dimension(0, 132));
+                    gameplay.add(activity, position);
+                    gameplay.revalidate();
+                    gameplay.repaint();
+                }
+            }
+        });
         screens.add(gameMenu, FRONT_SCREEN);
         screens.add(gameplay, GAME_SCREEN);
         setContentPane(screens);
     }
 
     private JPanel buildNorthPanel() {
-        JPanel north = new JPanel(new BorderLayout(0, 8));
+        JPanel north = new JPanel(new BorderLayout(0, 12));
         north.setBackground(BG_PANEL);
-        north.setBorder(new EmptyBorder(10, 14, 10, 14));
+        north.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(STROKE), new EmptyBorder(12, 14, 12, 14)));
 
         JPanel headerRow = new JPanel(new BorderLayout(12, 0));
         headerRow.setOpaque(false);
 
-        dayClockLabel = new JLabel("Day 1 of 5  |  08:00 (Morning)");
-        dayClockLabel.setFont(new Font("SansSerif", Font.BOLD, 17));
+        dayClockLabel = new JLabel();
+        dayClockLabel.setFont(JournalTheme.mono(20));
         dayClockLabel.setForeground(TEXT_LIGHT);
 
         JPanel rightHeader = new JPanel();
@@ -211,43 +235,43 @@ public class GameWindow extends JFrame {
         rightHeader.setLayout(new BoxLayout(rightHeader, BoxLayout.X_AXIS));
 
         programLabel = new JLabel();
-        programLabel.setForeground(TEXT_LIGHT);
-        programLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
-        programLabel.setBorder(new EmptyBorder(0, 0, 0, 14));
+        programLabel.setOpaque(true);
+        programLabel.setBackground(BG_CARD);
+        programLabel.setForeground(GOLD);
+        programLabel.setFont(JournalTheme.mono(14));
+        programLabel.setBorder(new EmptyBorder(7, 10, 7, 10));
 
-        apLabel = new JLabel("AP: 8 / 8");
-        apLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
-        apLabel.setForeground(HEALTHY_GREEN);
-        apLabel.setBorder(new EmptyBorder(0, 0, 0, 14));
-
-        workLabel = new JLabel("Assignments: 0 / 10");
-        workLabel.setFont(new Font("SansSerif", Font.BOLD, 14));
-        workLabel.setForeground(WARN_AMBER);
-        workLabel.setBorder(new EmptyBorder(0, 0, 0, 14));
+        JPanel actionPoints = new JPanel(new BorderLayout(0, 3));
+        actionPoints.setOpaque(false);
+        apLabel = new JLabel();
+        apLabel.setFont(JournalTheme.mono(13));
+        apMeter = new JProgressBar();
+        apMeter.setBackground(BG_CARD);
+        apMeter.setBorderPainted(false);
+        apMeter.setPreferredSize(new Dimension(82, 5));
+        apLabel.setLabelFor(apMeter);
+        actionPoints.add(apLabel, BorderLayout.NORTH);
+        actionPoints.add(apMeter, BorderLayout.SOUTH);
 
         JButton newGameButton = new JButton("New Game");
-        newGameButton.setFocusPainted(false);
-        newGameButton.setBackground(BG_CARD);
-        newGameButton.setForeground(TEXT_LIGHT);
-        newGameButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        styleHudControl(newGameButton);
         newGameButton.addActionListener(e -> confirmNewGame());
 
-        muteButton = new JToggleButton("Mute Music");
-        muteButton.setFocusPainted(false);
-        muteButton.setBackground(BG_CARD);
-        muteButton.setForeground(TEXT_LIGHT);
-        muteButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        muteButton.addActionListener(e -> soundtrack.setMuted(muteButton.isSelected()));
+        muteButton = new JButton("Mute Music");
+        styleHudControl(muteButton);
+        muteButton.addActionListener(e -> {
+            soundtrack.setMuted(!soundtrack.isMuted());
+            refreshMuteLabel();
+        });
 
         JButton exitButton = new JButton("Exit Game");
-        exitButton.setBackground(BG_CARD);
-        exitButton.setForeground(TEXT_LIGHT);
-        exitButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        styleHudControl(exitButton);
         exitButton.addActionListener(e -> dispose());
 
         rightHeader.add(programLabel);
-        rightHeader.add(apLabel);
-        rightHeader.add(workLabel);
+        rightHeader.add(Box.createHorizontalStrut(12));
+        rightHeader.add(actionPoints);
+        rightHeader.add(Box.createHorizontalStrut(16));
         rightHeader.add(muteButton);
         rightHeader.add(Box.createHorizontalStrut(8));
         rightHeader.add(newGameButton);
@@ -261,22 +285,30 @@ public class GameWindow extends JFrame {
         barsPanel.setOpaque(false);
 
         for (Stat stat : Stat.values()) {
-            JPanel statBox = new JPanel(new BorderLayout(0, 4));
-            statBox.setOpaque(false);
+            JPanel statBox = new JPanel(new BorderLayout(0, 7));
+            statBox.setBackground(BG_CARD);
+            statBox.setBorder(new EmptyBorder(8, 10, 8, 10));
+            JPanel statHeading = new JPanel(new BorderLayout(4, 0));
+            statHeading.setOpaque(false);
 
-            JLabel label = new JLabel(statDisplayName(stat), SwingConstants.LEFT);
-            label.setFont(new Font("SansSerif", Font.BOLD, 12));
+            JLabel label = new JLabel(statDisplayName(stat));
+            label.setFont(new Font("SansSerif", Font.BOLD, 13));
             label.setForeground(TEXT_MUTED);
+            JLabel value = new JLabel();
+            value.setFont(JournalTheme.mono(14));
+            value.setForeground(TEXT_LIGHT);
 
             JProgressBar bar = new JProgressBar(0, 100);
-            bar.setStringPainted(true);
-            bar.setFont(new Font("SansSerif", Font.BOLD, 12));
             bar.setBackground(BG_DARK);
-            bar.setBorder(BorderFactory.createLineBorder(new Color(62, 72, 96)));
-            bar.setPreferredSize(new Dimension(120, 22));
+            bar.setBorderPainted(false);
+            bar.setPreferredSize(new Dimension(100, 6));
+            label.setLabelFor(bar);
 
             statBars.put(stat, bar);
-            statBox.add(label, BorderLayout.NORTH);
+            statValues.put(stat, value);
+            statHeading.add(label, BorderLayout.WEST);
+            statHeading.add(value, BorderLayout.EAST);
+            statBox.add(statHeading, BorderLayout.NORTH);
             statBox.add(bar, BorderLayout.CENTER);
             barsPanel.add(statBox);
         }
@@ -286,12 +318,23 @@ public class GameWindow extends JFrame {
         return north;
     }
 
+    private static void styleHudControl(AbstractButton button) {
+        button.setFont(new Font("SansSerif", Font.BOLD, 13));
+        button.setBackground(BG_CARD);
+        button.setForeground(TEXT_LIGHT);
+        button.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(STROKE), new EmptyBorder(7, 10, 7, 10)));
+        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+    }
+
+    private void refreshMuteLabel() {
+        muteButton.setText(soundtrack.isMuted() ? "Unmute Music" : "Mute Music");
+    }
+
     private JPanel buildCenterPanel() {
         centerCards = new CardLayout();
         centerPanel = new JPanel(centerCards);
         centerPanel.setBackground(BG_DARK);
-        centerPanel.setBorder(new EmptyBorder(0, 14, 0, 14));
-
         bedroomPanel = new BedroomPanel();
         assignmentChecklist = new AssignmentChecklist(loadImage("assets/ui/Checklist.jpg"));
         JPanel checklistRail = new JPanel();
@@ -303,7 +346,14 @@ public class GameWindow extends JFrame {
         JPanel roomCard = new JPanel(new BorderLayout(14, 0));
         roomCard.setOpaque(false);
         roomCard.add(checklistRail, BorderLayout.WEST);
-        roomCard.add(bedroomPanel, BorderLayout.CENTER);
+        JPanel scene = new JPanel(new BorderLayout(0, 8));
+        scene.setOpaque(false);
+        JLabel roomHint = new JLabel("Bedroom  ·  Hover or use Tab to explore");
+        roomHint.setFont(JournalTheme.mono(13));
+        roomHint.setForeground(TEXT_MUTED);
+        scene.add(roomHint, BorderLayout.NORTH);
+        scene.add(bedroomPanel, BorderLayout.CENTER);
+        roomCard.add(scene, BorderLayout.CENTER);
 
         endingContainer = new JPanel(new BorderLayout());
         endingContainer.setBackground(BG_PANEL);
@@ -313,42 +363,11 @@ public class GameWindow extends JFrame {
         return centerPanel;
     }
 
-    private JPanel buildSouthPanel() {
-        JPanel south = new JPanel(new BorderLayout(0, 4));
-        south.setBackground(BG_PANEL);
-        south.setBorder(new EmptyBorder(8, 14, 12, 14));
-
-        JLabel logHeader = new JLabel("Activity Log");
-        logHeader.setFont(new Font("SansSerif", Font.BOLD, 12));
-        logHeader.setForeground(TEXT_MUTED);
-
-        logArea = new JTextArea(6, 60);
-        logArea.setEditable(false);
-        logArea.setLineWrap(true);
-        logArea.setWrapStyleWord(true);
-        logArea.setFont(new Font("Monospaced", Font.PLAIN, 12));
-        logArea.setBackground(new Color(18, 22, 30));
-        logArea.setForeground(TEXT_LIGHT);
-        logArea.setBorder(new EmptyBorder(6, 8, 6, 8));
-
-        JScrollPane scrollPane = new JScrollPane(logArea);
-        scrollPane.setBorder(BorderFactory.createLineBorder(new Color(55, 64, 86)));
-        scrollPane.setPreferredSize(new Dimension(800, 130));
-
-        south.add(logHeader, BorderLayout.NORTH);
-        south.add(scrollPane, BorderLayout.CENTER);
-        return south;
-    }
-
     private void confirmNewGame() {
         if (game != null && !game.isOver()) {
-            int choice = JOptionPane.showConfirmDialog(
-                    this,
-                    "Restart the five-day modular learning period from Day 1?",
-                    "New Game",
-                    JOptionPane.YES_NO_OPTION
-            );
-            if (choice != JOptionPane.YES_OPTION) {
+            int choice = GameDialog.choose(this, "New Game",
+                    "Restart the five-day modular learning period from Day 1?", null, "Restart", "Keep Playing");
+            if (choice != 0) {
                 return;
             }
         }
@@ -367,12 +386,10 @@ public class GameWindow extends JFrame {
         completedAssignmentIds.clear();
         buildTaskMenus();
         assignmentChecklist.setAssignments(subjectAssignments);
-        logArea.setText("");
-        appendLog("Day 1 begins at 08:00. Complete all 10 assignments in 5 days and keep every stat at 50 or higher.");
-        appendLog("You get 8 Action Points (AP) per day. Most actions cost 1 AP; naps restore +2 AP and overnight sleep refills AP.");
-        appendLog("Hover over a room object to see its name, then click it to choose an action.");
-        appendLog(program.name() + " · " + program.ability() + ": " + program.description());
-        muteButton.setSelected(soundtrack.isMuted());
+        activity.clear();
+        activity.append("Day 1 · 08:00", "Complete all 10 assignments and finish Day 5 with every stat at 50 or higher.");
+        activity.append(program.name() + " · " + program.ability(), program.description());
+        refreshMuteLabel();
         bedroomPanel.moveTo("Center", false);
         centerCards.show(centerPanel, CARD_ROOM);
         playing = true;
@@ -407,17 +424,14 @@ public class GameWindow extends JFrame {
             ((Timer) event.getSource()).stop();
             curtain.setVisible(false);
             if (!isShowing()) return;
-            Object[] options = {"Start Day 1"};
-            JOptionPane.showOptionDialog(this,
+            GameDialog.choose(this, "Day 1 · Modular learning",
                     """
-                    Complete all 10 assignments before Day 5 ends.
-                    Keep every stat at 50 or higher for SIGNAL: CONNECTED.
+                    Finish all 10 assignments by the end of Day 5.
+                    Keep all five stats at 50+ for SIGNAL: CONNECTED.
 
-                    Most actions cost time and AP. Use the bed to recover AP,
-                    and check the panel on the left to see which assignments remain.
-                    """,
-                    "Day 1 · Modular learning", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE,
-                    null, options, options[0]);
+                    Most actions cost time and AP. Rest at the bed to recover AP.
+                    Use the checklist to see what's left.
+                    """.strip(), null, "Start Day 1");
         }).start();
     }
 
@@ -547,6 +561,17 @@ public class GameWindow extends JFrame {
 
         final boolean[] taskPicked = {false};
         JPopupMenu popup = new JPopupMenu();
+        stylePopup(popup);
+        JPanel menuHeading = new JPanel(new BorderLayout());
+        menuHeading.setAlignmentX(JPanel.LEFT_ALIGNMENT);
+        menuHeading.setOpaque(false);
+        menuHeading.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, STROKE));
+        JLabel menuTitle = new JLabel(objectKey, SwingConstants.CENTER);
+        menuTitle.setFont(JournalTheme.display(24));
+        menuTitle.setForeground(GOLD);
+        menuTitle.setBorder(new EmptyBorder(6, 10, 8, 10));
+        menuHeading.add(menuTitle, BorderLayout.CENTER);
+        popup.add(menuHeading);
         if ("Desk & Laptop".equals(objectKey)) {
             for (Map.Entry<String, List<CodeTask>> subjectEntry : subjectAssignments.entrySet()) {
                 String subjectName = subjectEntry.getKey();
@@ -559,6 +584,8 @@ public class GameWindow extends JFrame {
                 }
 
                 JMenu subjectMenu = new JMenu(subjectName + " (" + doneCount + "/" + assignments.size() + ")");
+                styleActionMenuItem(subjectMenu);
+                stylePopup(subjectMenu.getPopupMenu());
                 BufferedImage subjectSprite = itemSprites.get(subjectIconKeys.get(subjectName));
                 ImageIcon subjectIcon = createMenuIcon(subjectSprite, 22);
                 if (subjectIcon != null) {
@@ -570,6 +597,7 @@ public class GameWindow extends JFrame {
                     JMenuItem item = done ? new JMenuItem(assignment.getName() + " [Completed]")
                             : createActionMenuItem(assignment);
                     if (done) {
+                        styleActionMenuItem(item);
                         item.setEnabled(false);
                     } else {
                         item.addActionListener(e -> {
@@ -578,6 +606,10 @@ public class GameWindow extends JFrame {
                         });
                     }
                     subjectMenu.add(item);
+                }
+                addPreviewNote(subjectMenu.getPopupMenu(), "Motivation and Sanity depend on answers.");
+                if (assignments.stream().anyMatch(this::previewMayVary)) {
+                    addPreviewNote(subjectMenu.getPopupMenu(), "* Your program ability may change the effects.");
                 }
                 popup.add(subjectMenu);
             }
@@ -593,6 +625,9 @@ public class GameWindow extends JFrame {
                     executeTask(task, objectKey);
                 });
                 popup.add(item);
+            }
+            if (tasks.stream().anyMatch(this::previewMayVary)) {
+                addPreviewNote(popup, "* Your program ability may change the effects.");
             }
         }
         popup.addPopupMenuListener(new PopupMenuListener() {
@@ -624,11 +659,59 @@ public class GameWindow extends JFrame {
         popup.show(sourceButton, menuX - sourceButton.getX(), menuY - sourceButton.getY());
     }
 
+    private static void stylePopup(JPopupMenu popup) {
+        popup.setBackground(BG_PANEL);
+        popup.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(STROKE), new EmptyBorder(5, 6, 5, 6)));
+    }
+
+    private static void addPreviewNote(JPopupMenu popup, String text) {
+        JLabel note = new JLabel(text);
+        note.setAlignmentX(JLabel.LEFT_ALIGNMENT);
+        note.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+        note.setForeground(TEXT_MUTED);
+        note.setBorder(new EmptyBorder(5, 9, 5, 9));
+        popup.add(note);
+    }
+
+    private static void styleActionMenuItem(JMenuItem item) {
+        if (item instanceof JMenu) {
+            item.setUI(new BasicMenuUI() {
+                @Override protected void installDefaults() {
+                    super.installDefaults();
+                    selectionBackground = BG_CARD;
+                    selectionForeground = TEXT_LIGHT;
+                }
+            });
+        } else {
+            item.setUI(new BasicMenuItemUI() {
+                @Override protected void installDefaults() {
+                    super.installDefaults();
+                    selectionBackground = BG_CARD;
+                    selectionForeground = TEXT_LIGHT;
+                    disabledForeground = TEXT_MUTED;
+                }
+            });
+        }
+        item.setAlignmentX(JMenuItem.LEFT_ALIGNMENT);
+        item.setFont(new Font("SansSerif", Font.PLAIN, 14));
+        item.setBackground(BG_PANEL);
+        item.setForeground(TEXT_LIGHT);
+        item.setBorder(new EmptyBorder(7, 10, 7, 10));
+    }
+
+    private boolean previewMayVary(Task task) {
+        StudentProgram program = game.getPlayer().getProgram();
+        return program == StudentProgram.BSEMC || program == StudentProgram.BLIS
+                || (task instanceof CodeTask && (program == StudentProgram.BSIT || program == StudentProgram.BSCS));
+    }
+
     private JMenuItem createActionMenuItem(Task task) {
         String name = task.getName().replaceFirst("\\s*\\(\\d+h\\)$", "");
         OptionalInt servings = game.servingsRemaining(task);
         if (servings.orElse(-1) == 0) {
             JMenuItem item = new JMenuItem(name + " — Out of stock");
+            styleActionMenuItem(item);
             item.setEnabled(false);
             return item;
         }
@@ -638,9 +721,9 @@ public class GameWindow extends JFrame {
         if (preview.immediateBurnout()) {
             cost = "Burnout ends the game";
         } else if (preview.overnight()) {
-            cost = preview.nextMorning() ? "Until 08:00 next day · 0 AP · Refills AP" : "Until Day 5 ends · 0 AP";
+            cost = preview.nextMorning() ? "Next day 08:00 · 0 AP · Refills AP" : "Ends Day 5 · 0 AP";
         } else if (task.actionPointRestore(game.getHour()) > 0) {
-            cost += " · Restores up to " + task.actionPointRestore(game.getHour()) + " AP";
+            cost += " · Up to +" + task.actionPointRestore(game.getHour()) + " AP";
         }
         if (servings.isPresent()) {
             cost += " · " + servings.getAsInt() + " left";
@@ -653,32 +736,31 @@ public class GameWindow extends JFrame {
             if (change == 0) {
                 continue;
             }
-            String effect = (change > 0 ? "+" : "−") + Math.abs(change) + " " + statDisplayName(stat);
+            String signedChange = (change > 0 ? "+" : "−") + Math.abs(change);
+            String effect = signedChange + " " + statDisplayName(stat);
             plainEffects.add(effect);
-            coloredEffects.add("<font color='" + (change > 0 ? "#14634b" : "#902333") + "'>"
-                    + escapeHtml(effect) + "</font>");
+            String shortName = stat == Stat.HUNGER ? "Fed" : statDisplayName(stat);
+            coloredEffects.add("<font style='font-size: 13pt' color='" + (change > 0 ? "#8DE2BC" : "#FFAAA3") + "'>"
+                    + escapeHtml(shortName) + "&nbsp;<b>" + signedChange + "</b></font>");
+        }
+        if (coloredEffects.isEmpty()) {
+            coloredEffects.add("No fixed stat changes");
+            plainEffects.add("No fixed stat changes");
         }
         if (task instanceof CodeTask) {
-            String note = "Sanity and motivation vary by answers";
-            plainEffects.add(note);
-            coloredEffects.add(note);
+            plainEffects.add("Motivation and Sanity depend on answers");
         }
-        StudentProgram program = game.getPlayer().getProgram();
-        boolean chanceToChange = program == StudentProgram.BSEMC || program == StudentProgram.BLIS
-                || (task instanceof CodeTask && (program == StudentProgram.BSIT || program == StudentProgram.BSCS));
-        if (chanceToChange) {
-            String note = program.name() + " ability may change the result";
-            plainEffects.add(note);
-            coloredEffects.add(note);
-        }
-        if (plainEffects.isEmpty()) {
-            plainEffects.add("No stat change");
-            coloredEffects.add("No stat change");
+        boolean mayVary = previewMayVary(task);
+        if (mayVary) {
+            plainEffects.add("Your program ability may change the effects");
         }
 
-        JMenuItem item = new JMenuItem("<html><b>" + escapeHtml(title) + "</b> <small>· "
-                + escapeHtml(cost) + "</small><br><small>Net: " + String.join(" &nbsp;·&nbsp; ", coloredEffects)
-                + "</small></html>");
+        JMenuItem item = new JMenuItem("<html><table width='382' cellspacing='0' cellpadding='0'>"
+                + "<tr><td><b>" + escapeHtml(title) + (mayVary ? " *" : "") + "</b></td>"
+                + "<td align='right'><font color='#EBC396'>" + escapeHtml(cost) + "</font></td></tr>"
+                + "<tr><td colspan='2'>" + String.join("&nbsp; ", coloredEffects) + "</td></tr>"
+                + "</table></html>");
+        styleActionMenuItem(item);
         item.setActionCommand(task.getName());
         item.getAccessibleContext().setAccessibleName(title + ". " + cost + ". " + String.join(", ", plainEffects));
         return item;
@@ -690,14 +772,14 @@ public class GameWindow extends JFrame {
         }
 
         bedroomPanel.moveTo(areaKey, !(task instanceof CodeTask));
-        String stamp = String.format("[Day %d, %02d:00]", game.getDay(), game.getHour());
+        String stamp = String.format("Day %d · %02d:00", game.getDay(), game.getHour());
         int workBefore = game.getPlayer().getWorkDone();
         try {
             String outcome = game.run(task);
             if (task instanceof CodeTask codeTask && game.getPlayer().getWorkDone() > workBefore) {
                 completedAssignmentIds.add(codeTask.getAssignmentId());
             }
-            appendLog(stamp + " " + outcome);
+            activity.append(stamp, outcome);
             game.getPlayer().takeProgramNotices().forEach(this::appendLog);
             refreshUI();
 
@@ -713,22 +795,12 @@ public class GameWindow extends JFrame {
                 bedroomPanel.scheduleReturnToCenter(1100);
             }
         } catch (TaskBlockedException blocked) {
-            appendLog(stamp + " [BLOCKED] " + blocked.getMessage());
-            JOptionPane.showMessageDialog(
-                    this,
-                    blocked.getMessage(),
-                    "Action Blocked",
-                    JOptionPane.WARNING_MESSAGE
-            );
+            activity.append(stamp + " · Blocked", blocked.getMessage());
+            GameDialog.choose(this, "Action Blocked", blocked.getMessage(), null, "OK");
             bedroomPanel.scheduleReturnToCenter(600);
         } catch (IllegalStateException ex) {
-            appendLog(stamp + " [INFO] " + ex.getMessage());
-            JOptionPane.showMessageDialog(
-                    this,
-                    ex.getMessage(),
-                    "Notice",
-                    JOptionPane.INFORMATION_MESSAGE
-            );
+            activity.append(stamp + " · Notice", ex.getMessage());
+            GameDialog.choose(this, "Notice", ex.getMessage(), null, "OK");
             bedroomPanel.scheduleReturnToCenter(600);
         }
     }
@@ -740,28 +812,19 @@ public class GameWindow extends JFrame {
         int sanityBefore = player.get(Stat.SANITY);
         int motivationCost = program.deterministicChange(Stat.MOTIVATION, -3);
         int sanityCost = program.deterministicChange(Stat.SANITY, -5);
-        Object[] options = {
-                "Go to Bathroom (" + Game.BATHROOM_BREAK_HOURS + "h, 0 AP)",
-                "Hold It In (" + motivationCost + " Motivation, " + sanityCost + " Sanity)"
-        };
-        int choice = JOptionPane.showOptionDialog(
-                this,
-                "You suddenly need to use the bathroom!\nTake a quick break or keep pushing through?"
-                        + (program == StudentProgram.BLIS ? "\nDamage Control may soften the stat loss." : ""),
-                "Bathroom Break",
-                JOptionPane.DEFAULT_OPTION,
-                JOptionPane.QUESTION_MESSAGE,
-                bathroomNotificationIcon,
-                options,
-                options[0]
-        );
+        String stamp = String.format("Day %d · %02d:00 · Bathroom", game.getDay(), game.getHour());
+        int choice = GameDialog.choose(this, "Bathroom Break",
+                "Go: " + Game.BATHROOM_BREAK_HOURS + "h · 0 AP"
+                        + "\nHold it: " + motivationCost + " Motivation · " + sanityCost + " Sanity"
+                        + (program == StudentProgram.BLIS ? "\nDamage Control may reduce the penalty." : ""),
+                bathroomNotificationIcon, "Go to Bathroom", "Hold It In");
 
         boolean goesToBathroom = (choice != 1);
         game.bathroom(goesToBathroom);
         if (goesToBathroom) {
-            appendLog("  -> Took a bathroom break (" + Game.BATHROOM_BREAK_HOURS + "h, 0 AP).");
+            activity.append(stamp, "Took a bathroom break (" + Game.BATHROOM_BREAK_HOURS + "h, 0 AP).");
         } else {
-            appendLog("  -> Ignored the bathroom urge (" + (player.get(Stat.MOTIVATION) - motivationBefore)
+            activity.append(stamp, "Held it in (" + (player.get(Stat.MOTIVATION) - motivationBefore)
                     + " Motivation, " + (player.get(Stat.SANITY) - sanityBefore) + " Sanity).");
         }
         player.takeProgramNotices().forEach(this::appendLog);
@@ -770,27 +833,24 @@ public class GameWindow extends JFrame {
     private int askCodeQuestion(String question, String[] options) {
         final int[] selectedIndex = {-1};
 
-        JDialog dialog = new JDialog(this, "Java Coding Puzzle", true);
+        GameDialog dialog = new GameDialog(this, "Java Coding Puzzle");
         dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
-        dialog.setLayout(new BorderLayout(10, 10));
-        dialog.getContentPane().setBackground(BG_PANEL);
 
         JPanel content = new JPanel(new BorderLayout(10, 10));
         content.setBackground(BG_PANEL);
-        content.setBorder(new EmptyBorder(14, 16, 14, 16));
 
         JTextArea questionArea = new JTextArea(question);
         questionArea.setEditable(false);
         questionArea.setLineWrap(true);
         questionArea.setWrapStyleWord(true);
-        questionArea.setFont(new Font("Monospaced", Font.PLAIN, 13));
+        questionArea.setFont(JournalTheme.mono(14));
         questionArea.setBackground(BG_DARK);
         questionArea.setForeground(TEXT_LIGHT);
         questionArea.setBorder(new EmptyBorder(10, 10, 10, 10));
 
         JScrollPane questionScroll = new JScrollPane(questionArea);
         questionScroll.setPreferredSize(new Dimension(500, 140));
-        questionScroll.setBorder(BorderFactory.createLineBorder(new Color(70, 82, 108)));
+        styleDialogScroll(questionScroll);
 
         JPanel optionsPanel = new JPanel();
         optionsPanel.setLayout(new BoxLayout(optionsPanel, BoxLayout.Y_AXIS));
@@ -798,7 +858,7 @@ public class GameWindow extends JFrame {
         optionsPanel.setBorder(new EmptyBorder(6, 4, 6, 4));
 
         ButtonGroup group = new ButtonGroup();
-        JButton submitBtn = new JButton("Submit Answer");
+        JButton submitBtn = GameDialog.button("Submit Answer", true);
         submitBtn.setEnabled(false);
 
         for (int i = 0; i < options.length; i++) {
@@ -807,7 +867,6 @@ public class GameWindow extends JFrame {
             radio.setOpaque(false);
             radio.setForeground(TEXT_LIGHT);
             radio.setFont(new Font("SansSerif", Font.PLAIN, 13));
-            radio.setFocusPainted(false);
             radio.addActionListener(e -> {
                 selectedIndex[0] = optionIdx;
                 submitBtn.setEnabled(true);
@@ -821,14 +880,7 @@ public class GameWindow extends JFrame {
         buttonBar.setOpaque(false);
         buttonBar.setLayout(new BoxLayout(buttonBar, BoxLayout.X_AXIS));
 
-        JButton cancelBtn = new JButton("Cancel Attempt");
-        cancelBtn.setBackground(BG_CARD);
-        cancelBtn.setForeground(TEXT_LIGHT);
-        cancelBtn.setFocusPainted(false);
-
-        submitBtn.setBackground(ACCENT_BLUE);
-        submitBtn.setForeground(Color.WHITE);
-        submitBtn.setFocusPainted(false);
+        JButton cancelBtn = GameDialog.button("Cancel Attempt", false);
 
         submitBtn.addActionListener(e -> dialog.dispose());
         cancelBtn.addActionListener(e -> {
@@ -853,7 +905,8 @@ public class GameWindow extends JFrame {
         content.add(optionsPanel, BorderLayout.CENTER);
         content.add(buttonBar, BorderLayout.SOUTH);
 
-        dialog.setContentPane(content);
+        dialog.setBody(content);
+        dialog.getRootPane().setDefaultButton(submitBtn);
         dialog.pack();
         dialog.setMinimumSize(new Dimension(540, 340));
         dialog.setLocationRelativeTo(this);
@@ -866,28 +919,24 @@ public class GameWindow extends JFrame {
         final String[] typedResult = {null};
         final String initialCode = starterCode == null ? "" : starterCode;
 
-        JDialog dialog = new JDialog(this, "Mini Java IDE — Practical Coding", true);
+        GameDialog dialog = new GameDialog(this, "Mini Java IDE — Practical Coding");
         dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
-        dialog.setResizable(true);
-        dialog.setLayout(new BorderLayout(10, 10));
-        dialog.getContentPane().setBackground(BG_PANEL);
 
         JPanel content = new JPanel(new BorderLayout(10, 10));
         content.setBackground(BG_PANEL);
-        content.setBorder(new EmptyBorder(14, 16, 14, 16));
 
         JTextArea promptArea = new JTextArea(prompt);
         promptArea.setEditable(false);
         promptArea.setLineWrap(true);
         promptArea.setWrapStyleWord(true);
-        promptArea.setFont(new Font("Monospaced", Font.PLAIN, 13));
+        promptArea.setFont(JournalTheme.mono(14));
         promptArea.setBackground(BG_DARK);
         promptArea.setForeground(TEXT_LIGHT);
         promptArea.setBorder(new EmptyBorder(10, 10, 10, 10));
 
         JScrollPane promptScroll = new JScrollPane(promptArea);
         promptScroll.setPreferredSize(new Dimension(660, 125));
-        promptScroll.setBorder(BorderFactory.createLineBorder(new Color(70, 82, 108)));
+        styleDialogScroll(promptScroll);
 
         // --- Top IDE pane: Solution.java editor ---
         JPanel editorPanel = new JPanel(new BorderLayout(0, 6));
@@ -897,22 +946,15 @@ public class GameWindow extends JFrame {
         editorToolbar.setOpaque(false);
 
         JLabel fileLabel = new JLabel("Solution.java");
-        fileLabel.setFont(new Font("Monospaced", Font.BOLD, 12));
+        fileLabel.setFont(JournalTheme.mono(13));
         fileLabel.setForeground(TEXT_MUTED);
 
         JPanel editorActions = new JPanel();
         editorActions.setOpaque(false);
         editorActions.setLayout(new BoxLayout(editorActions, BoxLayout.X_AXIS));
 
-        JButton resetBtn = new JButton("Reset Code");
-        resetBtn.setBackground(BG_CARD);
-        resetBtn.setForeground(TEXT_LIGHT);
-        resetBtn.setFocusPainted(false);
-
-        JButton runBtn = new JButton("Run Code");
-        runBtn.setBackground(HEALTHY_GREEN);
-        runBtn.setForeground(Color.WHITE);
-        runBtn.setFocusPainted(false);
+        JButton resetBtn = GameDialog.button("Reset Code", false);
+        JButton runBtn = GameDialog.button("Run Code", false);
 
         editorActions.add(resetBtn);
         editorActions.add(Box.createHorizontalStrut(8));
@@ -923,15 +965,15 @@ public class GameWindow extends JFrame {
 
         JTextArea codeEditor = new JTextArea(initialCode);
         codeEditor.setTabSize(4);
-        codeEditor.setFont(new Font("Monospaced", Font.PLAIN, 13));
-        codeEditor.setBackground(new Color(20, 24, 34));
+        codeEditor.setFont(JournalTheme.mono(14));
+        codeEditor.setBackground(BG_DARK);
         codeEditor.setForeground(TEXT_LIGHT);
         codeEditor.setCaretColor(TEXT_LIGHT);
         codeEditor.setBorder(new EmptyBorder(10, 10, 10, 10));
 
         JScrollPane editorScroll = new JScrollPane(codeEditor);
         editorScroll.setPreferredSize(new Dimension(660, 195));
-        editorScroll.setBorder(BorderFactory.createLineBorder(new Color(70, 82, 108)));
+        styleDialogScroll(editorScroll);
 
         editorPanel.add(editorToolbar, BorderLayout.NORTH);
         editorPanel.add(editorScroll, BorderLayout.CENTER);
@@ -944,13 +986,10 @@ public class GameWindow extends JFrame {
         terminalHeader.setOpaque(false);
 
         JLabel terminalLabel = new JLabel("Mini Terminal");
-        terminalLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
+        terminalLabel.setFont(JournalTheme.mono(13));
         terminalLabel.setForeground(TEXT_MUTED);
 
-        JButton clearTermBtn = new JButton("Clear");
-        clearTermBtn.setBackground(BG_CARD);
-        clearTermBtn.setForeground(TEXT_LIGHT);
-        clearTermBtn.setFocusPainted(false);
+        JButton clearTermBtn = GameDialog.button("Clear", false);
 
         terminalHeader.add(terminalLabel, BorderLayout.WEST);
         terminalHeader.add(clearTermBtn, BorderLayout.EAST);
@@ -959,19 +998,24 @@ public class GameWindow extends JFrame {
         terminalArea.setEditable(false);
         terminalArea.setLineWrap(true);
         terminalArea.setWrapStyleWord(true);
-        terminalArea.setFont(new Font("Monospaced", Font.PLAIN, 12));
-        terminalArea.setBackground(new Color(12, 15, 22));
+        terminalArea.setFont(JournalTheme.mono(13));
+        terminalArea.setBackground(BG_DARK);
         terminalArea.setForeground(TEXT_MUTED);
         terminalArea.setBorder(new EmptyBorder(8, 10, 8, 10));
 
         JScrollPane terminalScroll = new JScrollPane(terminalArea);
         terminalScroll.setPreferredSize(new Dimension(660, 120));
-        terminalScroll.setBorder(BorderFactory.createLineBorder(new Color(55, 64, 86)));
+        styleDialogScroll(terminalScroll);
 
         terminalPanel.add(terminalHeader, BorderLayout.NORTH);
         terminalPanel.add(terminalScroll, BorderLayout.CENTER);
 
         JSplitPane ideSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, editorPanel, terminalPanel);
+        BasicSplitPaneUI splitStyle = new BasicSplitPaneUI();
+        ideSplit.setUI(splitStyle);
+        splitStyle.getDivider().setBackground(BG_CARD);
+        splitStyle.getDivider().setBorder(BorderFactory.createMatteBorder(1, 0, 1, 0, STROKE));
+        ideSplit.setDividerSize(7);
         ideSplit.setResizeWeight(0.62);
         ideSplit.setBorder(null);
         ideSplit.setBackground(BG_PANEL);
@@ -981,15 +1025,8 @@ public class GameWindow extends JFrame {
         buttonBar.setOpaque(false);
         buttonBar.setLayout(new BoxLayout(buttonBar, BoxLayout.X_AXIS));
 
-        JButton cancelBtn = new JButton("Cancel Attempt");
-        cancelBtn.setBackground(BG_CARD);
-        cancelBtn.setForeground(TEXT_LIGHT);
-        cancelBtn.setFocusPainted(false);
-
-        JButton submitBtn = new JButton("Submit Code");
-        submitBtn.setBackground(ACCENT_BLUE);
-        submitBtn.setForeground(Color.WHITE);
-        submitBtn.setFocusPainted(false);
+        JButton cancelBtn = GameDialog.button("Cancel Attempt", false);
+        JButton submitBtn = GameDialog.button("Submit Code", true);
 
         resetBtn.addActionListener(e -> {
             codeEditor.setText(initialCode);
@@ -1077,7 +1114,8 @@ public class GameWindow extends JFrame {
         content.add(ideSplit, BorderLayout.CENTER);
         content.add(buttonBar, BorderLayout.SOUTH);
 
-        dialog.setContentPane(content);
+        dialog.addResizeGrip(buttonBar);
+        dialog.setBody(content);
         dialog.pack();
         dialog.setMinimumSize(new Dimension(720, 560));
         dialog.setLocationRelativeTo(this);
@@ -1087,36 +1125,36 @@ public class GameWindow extends JFrame {
         return typedResult[0];
     }
 
+    private static void styleDialogScroll(JScrollPane scroll) {
+        scroll.setBorder(BorderFactory.createLineBorder(STROKE));
+        JournalTheme.styleScrollbar(scroll.getVerticalScrollBar());
+        JournalTheme.styleScrollbar(scroll.getHorizontalScrollBar());
+    }
+
     private void refreshUI() {
         Player player = game.getPlayer();
         String hourText = game.isOver() && game.getHour() == 24
                 ? "24:00 (Day 5 Ended)"
                 : String.format("%02d:00 (%s)", game.getHour(), game.period());
-        dayClockLabel.setText("Day " + game.getDay() + " of 5  |  " + hourText);
+        dayClockLabel.setText("Day " + game.getDay() + " / 5  ·  " + hourText);
         programLabel.setText(game.getPlayer().getProgram().name());
         programLabel.setToolTipText(game.getPlayer().getProgram().description());
 
         int ap = game.getActionPoints();
         int maxAp = game.getMaxActionPoints();
-        apLabel.setText("AP: " + ap + " / " + maxAp);
-        if (ap >= 4) {
-            apLabel.setForeground(HEALTHY_GREEN);
-        } else if (ap >= 1) {
-            apLabel.setForeground(WARN_AMBER);
-        } else {
-            apLabel.setForeground(DANGER_RED);
-        }
-
-        int workDone = player.getWorkDone();
-        workLabel.setText("Assignments: " + workDone + " / 10");
-        workLabel.setForeground(workDone >= 10 ? HEALTHY_GREEN : WARN_AMBER);
+        apLabel.setText(ap + " / " + maxAp + " AP");
+        Color apColor = ap >= 4 ? HEALTHY_GREEN : ap >= 1 ? WARN_AMBER : DANGER_RED;
+        apLabel.setForeground(apColor);
+        apMeter.setMaximum(maxAp);
+        apMeter.setValue(ap);
+        apMeter.setForeground(apColor);
         assignmentChecklist.refresh(player);
 
         for (Stat stat : Stat.values()) {
             int val = player.get(stat);
             JProgressBar bar = statBars.get(stat);
             bar.setValue(val);
-            bar.setString(val + " / 100");
+            statValues.get(stat).setText(val + "%");
             if (val >= 50) {
                 bar.setForeground(HEALTHY_GREEN);
             } else if (val >= 25) {
@@ -1151,8 +1189,7 @@ public class GameWindow extends JFrame {
             soundtrack.play(endingTrack, false);
         }
 
-        appendLog("=== GAME OVER: " + ending.getTitle() + " ===");
-        appendLog(ending.getClosingText());
+        activity.append(ending.getTitle(), ending.getClosingText());
 
         endingContainer.removeAll();
         endingContainer.setBorder(new EmptyBorder(18, 22, 18, 22));
@@ -1213,11 +1250,9 @@ public class GameWindow extends JFrame {
         summary.setForeground(TEXT_LIGHT);
 
         JButton playAgainBtn = new JButton("Play Again");
-        playAgainBtn.setFont(new Font("SansSerif", Font.BOLD, 14));
-        playAgainBtn.setBackground(ACCENT_BLUE);
-        playAgainBtn.setForeground(Color.WHITE);
-        playAgainBtn.setFocusPainted(false);
-        playAgainBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        styleHudControl(playAgainBtn);
+        playAgainBtn.setBackground(GOLD);
+        playAgainBtn.setForeground(INK);
         playAgainBtn.addActionListener(e -> chooseNewProgram());
 
         JPanel btnRow = new JPanel();
@@ -1274,8 +1309,7 @@ public class GameWindow extends JFrame {
     }
 
     private void appendLog(String line) {
-        logArea.append(line + "\n");
-        logArea.setCaretPosition(logArea.getDocument().getLength());
+        activity.append("", line);
     }
 
     /**
@@ -1557,7 +1591,7 @@ public class GameWindow extends JFrame {
         BedroomPanel() {
             setLayout(null);
             setBackground(BG_DARK);
-            setBorder(BorderFactory.createLineBorder(new Color(62, 72, 96)));
+            setBorder(BorderFactory.createLineBorder(STROKE));
 
             for (String period : List.of("Morning", "Afternoon", "Night")) {
                 BufferedImage background = loadImage("assets/backgrounds/" + period + "F.jpg");
@@ -1576,9 +1610,9 @@ public class GameWindow extends JFrame {
             moodLabel.setFont(new Font("SansSerif", Font.BOLD, 13));
             moodLabel.setForeground(TEXT_LIGHT);
             moodLabel.setOpaque(true);
-            moodLabel.setBackground(new Color(22, 26, 38));
+            moodLabel.setBackground(BG_DARK);
             moodLabel.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(new Color(80, 96, 128)),
+                    BorderFactory.createLineBorder(STROKE),
                     new EmptyBorder(3, 10, 3, 10)
             ));
 
@@ -1903,7 +1937,7 @@ public class GameWindow extends JFrame {
             y = Math.max(room.y + 6, y);
             g2.setColor(new Color(12, 19, 32, 230));
             g2.fillRoundRect(x, y, width, height, 14, 14);
-            g2.setColor(new Color(191, 230, 255));
+            g2.setColor(GOLD);
             g2.drawString(text, x + 11, y + 5 + metrics.getAscent());
             g2.dispose();
         }
@@ -1969,11 +2003,11 @@ public class GameWindow extends JFrame {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 boolean active = getModel().isRollover() || hasFocus();
                 if (active) {
-                    g2.setColor(new Color(106, 204, 255, getModel().isPressed() ? 58 : 27));
+                    g2.setColor(new Color(251, 201, 122, getModel().isPressed() ? 65 : 35));
                     g2.fill(hitShape);
-                    stroke(g2, 11, new Color(78, 175, 246, 45));
-                    stroke(g2, 6, new Color(99, 191, 255, 105));
-                    stroke(g2, 2, new Color(221, 247, 255, 245));
+                    stroke(g2, 11, new Color(251, 185, 92, 55));
+                    stroke(g2, 6, new Color(251, 201, 122, 115));
+                    stroke(g2, 2, new Color(255, 241, 199));
                 } else {
                     stroke(g2, 3, new Color(19, 33, 52, 138));
                     stroke(g2, 1, new Color(222, 239, 248, 150));

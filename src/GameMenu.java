@@ -37,14 +37,12 @@ final class GameMenu extends JPanel {
     private static final String PICKER = "PICKER";
     private static final String SETTINGS = "SETTINGS";
     private static final String INTRO = "INTRO";
-    private static final Color INK = new Color(15, 23, 36);
-    private static final Color SURFACE = new Color(29, 42, 61);
-    private static final Color STROKE = new Color(66, 87, 113);
-    private static final Color TEXT = new Color(245, 246, 251);
-    private static final Color MUTED = new Color(184, 198, 215);
-    private static final Color GOLD = new Color(251, 201, 122);
-    private static final Font MENU_DISPLAY = new Font("Segoe UI Black", Font.BOLD, 88);
-    private static final Font PROGRAM_CODE = new Font("Monospaced", Font.BOLD, 15);
+    private static final Color INK = JournalTheme.INK;
+    private static final Color SURFACE = JournalTheme.SURFACE;
+    private static final Color STROKE = JournalTheme.RULE;
+    private static final Color TEXT = JournalTheme.TEXT;
+    private static final Color MUTED = JournalTheme.MUTED;
+    private static final Color GOLD = JournalTheme.BRASS;
     private static final String ANNOUNCEMENT = """
             Attention, students.
 
@@ -109,7 +107,7 @@ final class GameMenu extends JPanel {
     }
 
     private JPanel buildTitle(Runnable exit) {
-        JPanel background = illustratedScreen(morningArt, 246, 26);
+        JPanel background = illustratedScreen(morningArt, 252, 22);
         JPanel top = new JPanel(new FlowLayout(FlowLayout.RIGHT, 24, 16));
         top.setOpaque(false);
         JButton exitButton = button("Exit Game", false);
@@ -120,11 +118,17 @@ final class GameMenu extends JPanel {
         JPanel hero = stack();
         hero.setBorder(BorderFactory.createEmptyBorder(0, 82, 70, 36));
         JLabel title = label("CICTrouble", 88, TEXT);
-        title.setFont(MENU_DISPLAY);
+        title.setFont(new Font("Segoe UI Black", Font.BOLD, 88));
         hero.add(title);
-        hero.add(label("A Student Life RPG", 25, GOLD));
+        JLabel subtitle = new JLabel("A Student Life RPG");
+        subtitle.setFont(JournalTheme.mono(22));
+        subtitle.setForeground(GOLD);
+        hero.add(subtitle);
         hero.add(Box.createVerticalStrut(18));
-        hero.add(label("Five days to finish ten assignments.", 18, TEXT));
+        JLabel premise = new JLabel("Five days to finish ten assignments.");
+        premise.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 18));
+        premise.setForeground(TEXT);
+        hero.add(premise);
         hero.add(Box.createVerticalStrut(34));
         JButton play = button("Play", true);
         JButton settings = button("Settings", false);
@@ -144,7 +148,10 @@ final class GameMenu extends JPanel {
         JPanel content = framedStack(26);
         content.add(label("Choose your program", 40, TEXT));
         content.add(Box.createVerticalStrut(5));
-        content.add(label("Your ability lasts the whole run. All desk assignments count as Major.", 15, MUTED));
+        JLabel pickerInstructions = new JLabel("Your ability lasts the whole run. All desk assignments count as Major.");
+        pickerInstructions.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 15));
+        pickerInstructions.setForeground(MUTED);
+        content.add(pickerInstructions);
         content.add(Box.createVerticalStrut(23));
 
         JPanel row = new JPanel(new GridLayout(1, 5, 10, 0));
@@ -158,7 +165,7 @@ final class GameMenu extends JPanel {
             option.setHorizontalTextPosition(SwingConstants.CENTER);
             option.setVerticalTextPosition(SwingConstants.BOTTOM);
             option.setIconTextGap(7);
-            option.setFont(PROGRAM_CODE);
+            option.setFont(JournalTheme.mono(15));
             option.setRolloverEnabled(true);
             option.getAccessibleContext().setAccessibleDescription(program.title() + ". " + program.description());
             option.addActionListener(event -> selectProgram(program));
@@ -173,10 +180,10 @@ final class GameMenu extends JPanel {
         controls.add(Box.createVerticalStrut(12));
         JPanel description = framedStack(15);
         description.setPreferredSize(new Dimension(618, 145));
-        programName.setFont(new Font("SansSerif", Font.BOLD, 24));
+        programName.setFont(JournalTheme.display(25));
         programName.setForeground(TEXT);
         programName.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
-        abilityName.setFont(new Font("SansSerif", Font.BOLD, 16));
+        abilityName.setFont(JournalTheme.mono(16));
         abilityName.setForeground(GOLD);
         abilityName.setMaximumSize(new Dimension(Integer.MAX_VALUE, 22));
         description.add(programName);
@@ -238,7 +245,7 @@ final class GameMenu extends JPanel {
         JPanel content = framedStack(28);
         content.add(label("Audio settings", 40, TEXT));
         content.add(Box.createVerticalStrut(24));
-        volumeLabel.setFont(new Font("SansSerif", Font.BOLD, 17));
+        volumeLabel.setFont(JournalTheme.mono(16));
         volumeLabel.setForeground(TEXT);
         content.add(volumeLabel);
         volume.setOpaque(false);
@@ -253,6 +260,7 @@ final class GameMenu extends JPanel {
         content.add(volume);
         mute.setOpaque(false);
         mute.setForeground(TEXT);
+        mute.setFont(JournalTheme.mono(14));
         mute.addActionListener(event -> soundtrack.setMuted(mute.isSelected()));
         content.add(mute);
         content.add(Box.createVerticalStrut(20));
@@ -291,7 +299,7 @@ final class GameMenu extends JPanel {
             }
         });
         content.add(continueIntro);
-        return center(content, Color.BLACK);
+        return center(content, INK);
     }
 
     private void showIntro() {
@@ -331,7 +339,7 @@ final class GameMenu extends JPanel {
         JPanel panel = new JPanel() {
             @Override
             protected void paintComponent(Graphics graphics) {
-                graphics.setColor(new Color(20, 31, 49, 237));
+                graphics.setColor(new Color(19, 39, 54, 244));
                 graphics.fillRect(0, 0, getWidth(), getHeight());
             }
         };
@@ -365,8 +373,8 @@ final class GameMenu extends JPanel {
                     int height = (int) Math.ceil(art.getHeight() * scale);
                     g2.drawImage(art, (getWidth() - width) / 2, (getHeight() - height) / 2, width, height, null);
                 }
-                g2.setPaint(new GradientPaint(0, 0, new Color(15, 23, 36, leftShade),
-                        Math.max(1, getWidth()), 0, new Color(15, 23, 36, rightShade)));
+                g2.setPaint(new GradientPaint(0, 0, new Color(13, 27, 39, leftShade),
+                        Math.max(1, getWidth()), 0, new Color(13, 27, 39, rightShade)));
                 g2.fillRect(0, 0, getWidth(), getHeight());
                 g2.dispose();
             }
@@ -396,7 +404,7 @@ final class GameMenu extends JPanel {
 
     private static JLabel label(String text, int size, Color color) {
         JLabel label = new JLabel(text);
-        label.setFont(new Font("SansSerif", Font.BOLD, size));
+        label.setFont(JournalTheme.display(size));
         label.setForeground(color);
         return label;
     }
@@ -416,7 +424,7 @@ final class GameMenu extends JPanel {
 
     private static JButton button(String name, boolean primary) {
         JButton button = new JButton(name);
-        button.setFont(new Font("SansSerif", Font.BOLD, 15));
+        button.setFont(JournalTheme.mono(15));
         button.setForeground(primary ? INK : TEXT);
         button.setBackground(primary ? GOLD : SURFACE);
         button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(primary ? GOLD : STROKE),
